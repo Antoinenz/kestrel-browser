@@ -4,6 +4,8 @@ Brief: a fast, light, native-feeling browser built on WebKit. Name should be sho
 
 > None of these have been checked for trademark, App Store, domain, or GitHub conflicts. Do a search before committing. Existing browser names to avoid: Orion, Arc, Helium, Zen, Brave, Opera, Vivaldi, Safari, Edge, Chrome, Firefox, Min, Sigma, Dia, Ladybird.
 
+**Status: Kestrel is the chosen working name, pending a trademark check** (GitHub, App Store, domains and trademark databases; see the checklist below). The rest of this doc is the original candidate list.
+
 ## Candidates
 
 | Name | Rationale |
