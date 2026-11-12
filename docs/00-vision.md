@@ -19,13 +19,13 @@ Safari's engine and efficiency, with the interface and responsiveness of a Chrom
 - **Split view.** Rarely used by the target user. Workflow substitute: tear a tab out into its own window and use macOS window snapping, which also allows independent tab switching on each side. The architecture should not make split view impossible later (see 01-architecture), but it is not built.
 - Heavy theming / hyper-customisation.
 - Chromium extension compatibility in general. Only what the target user depends on (see 05).
-- Built-in password manager. Proton Pass handles passwords and passkeys.
+- Built-in password manager. Proton Pass handles passwords and its own passkeys.
 - Cross-platform. macOS only.
 - Own DevTools UI. Use Safari's Web Inspector (see 01).
 
 ## Lessons from browsers already tried
 
-- **Orion (WebKit):** the "projects" concept was liked. Execution was buggy: text not vertically centred, visual glitching. Takeaway: rendering quality is a feature. Use system text controls, avoid hand-rolled text layout, test across display scales and appearances.
+- **Orion (WebKit):** a "projects" concept was liked (Orion has no feature by that name; likely Profiles or containers, to be clarified, see doc 04). Execution was buggy: text not vertically centred, visual glitching. Takeaway: rendering quality is a feature. Use system text controls, avoid hand-rolled text layout, test across display scales and appearances.
 - **Helium (Chromium):** loved. Takeaway: this is the UX benchmark. It is Chromium-based, so it is not the performance-oriented target, but its look and feel is the reference for the tab strip and omnibox behaviour.
 - **Safari:** efficient but slow to feel responsive; menu bar and search bar placement are poor; profiles are awkward.
 
