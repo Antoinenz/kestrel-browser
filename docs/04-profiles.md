@@ -1,4 +1,4 @@
-# 04 - Profiles (and the "projects" idea)
+# 04 - Profiles
 
 ## Building block
 
@@ -36,13 +36,13 @@ Window  { id, profileID, tabIDs }   // a window belongs to one profile in v1
 
 Keep bookmarks/history in a local database (SQLite via GRDB or SQLite.swift; evaluate) keyed by profile.
 
-## Projects (post-v1, needs clarification)
+## Tab groups (optional, post-v1)
 
-**Orion has no feature called "projects".** Its closest features are Profiles (in Orion 1.0 they run as separate Dock apps, "Profiles as Apps") and container-like separation. What the user liked is therefore unknown: separate profile apps, containers, tab grouping per task, or something else. This is an open owner decision (see [12](12-implementation-plan.md), Decisions (a)).
+The owner clarified that "projects" in the earlier discussion meant liking Orion as a project/app overall, not a specific feature. Orion has no feature by that name, so no projects or workspaces feature is planned.
 
-If it turns out to be task-oriented tab grouping:
-- A **Project** is a named group of tabs (and optionally pinned sites) that can be opened/closed/slept as a unit.
-- A project may share the profile's data store, or optionally carry its own.
-- Sleeping a whole project at once is a natural fit for `SleepScheduler`.
+If task-oriented tab grouping is wanted later:
+- A group is a named set of tabs (and optionally pinned sites) that can be opened, closed or slept as a unit.
+- A group shares its profile's data store.
+- Sleeping a whole group at once fits `SleepScheduler`.
 
-Not in v1. Keep `Tab` and `Window` models flexible enough that adding a grouping later is additive.
+Keep `Tab` and `Window` models flexible enough that adding a grouping later is additive.

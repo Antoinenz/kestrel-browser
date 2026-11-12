@@ -22,7 +22,7 @@ Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visu
 | [01-architecture.md](docs/01-architecture.md) | Stack, components, data model |
 | [02-instant-new-tab.md](docs/02-instant-new-tab.md) | How to make new tabs feel instant |
 | [03-tab-sleep-and-snapshots.md](docs/03-tab-sleep-and-snapshots.md) | Sleep policy, snapshot overlay, pre-wake |
-| [04-profiles.md](docs/04-profiles.md) | Profiles / data stores, projects idea |
+| [04-profiles.md](docs/04-profiles.md) | Profiles / data stores, optional tab groups |
 | [05-extensions-and-blocking.md](docs/05-extensions-and-blocking.md) | Proton Pass, uBlock Origin Lite, fallbacks |
 | [06-scope-and-roadmap.md](docs/06-scope-and-roadmap.md) | MVP, milestones, what is deferred (split view) |
 | [07-risks-and-open-questions.md](docs/07-risks-and-open-questions.md) | What could sink this, what to verify first |
