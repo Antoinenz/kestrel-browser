@@ -6,7 +6,7 @@
 - **UI framework:** **AppKit** for the window, tab strip, omnibox, and all focus-critical UI. SwiftUI is acceptable for settings and non-latency-critical panels, hosted via `NSHostingView`.
   - Why not SwiftUI for the shell: precise control over first-responder/focus, zero-animation guarantees, drag/reorder/tear-off behaviour, and layout determinism are all easier in AppKit. SwiftUI text/baseline quirks are also exactly the class of bug seen in Orion.
 - **Engine:** `WKWebView` (WebKit). Same engine and out-of-process model as Safari.
-- **Minimum OS:** macOS 14 recommended (needed for `WKWebsiteDataStore(forIdentifier:)`); macOS 15.4+ if relying on `WKWebExtension` (see 05). Verify exact availability in Xcode.
+- **Minimum OS:** macOS 15.4 (needed for `WKWebExtension`; macOS 14 is the floor for `WKWebsiteDataStore(forIdentifier:)`). uBOL's Safari manifest may need higher (to test). See [12](12-implementation-plan.md).
 
 ## Why this should keep Safari's efficiency
 
@@ -24,7 +24,7 @@ App
  |    '- Toolbar / menu wiring
  |- TabManager                // ordered tabs per window, MRU order, selection
  |    '- Tab                  // state machine, see below
- |- WebViewFactory            // builds WKWebViewConfiguration; owns warm spare pool
+ |- WebViewFactory            // builds WKWebViewConfiguration; optional spare view (only if measured, doc 02)
  |- SleepScheduler            // memory-pressure + LRU policy (doc 03)
  |- SnapshotStore             // in-memory + on-disk snapshot cache (doc 03)
  |- HistoryStore / BookmarkStore / DownloadManager
@@ -84,6 +84,6 @@ Each of these is solved but must be wired by hand through `WKUIDelegate`, `WKNav
 
 ## Tooling
 
-- Xcode project, Swift Package Manager for dependencies.
+- Xcode project plus local Swift packages (layout in [12](12-implementation-plan.md)), with private SPI isolated in one flagged package.
 - Unit tests for model/policy code (SleepScheduler, tab state machine, omnibox ranking) that do not need a web view.
 - UI glitch prevention: test at 1x and 2x scale, light/dark, and with larger text settings; screenshot-diff the tab strip and omnibox.
