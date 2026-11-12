@@ -25,7 +25,7 @@ Safari's engine and efficiency, with the interface and responsiveness of a Chrom
 
 ## Lessons from browsers already tried
 
-- **Orion (WebKit):** a "projects" concept was liked (Orion has no feature by that name; likely Profiles or containers, to be clarified, see doc 04). Execution was buggy: text not vertically centred, visual glitching. Takeaway: rendering quality is a feature. Use system text controls, avoid hand-rolled text layout, test across display scales and appearances.
+- **Orion (WebKit):** the project as a whole was liked (the author clarified they meant the app/project, not a specific feature; Orion has no feature named "projects"). Execution was buggy: text not vertically centred, visual glitching. Takeaway: rendering quality is a feature. Use system text controls, avoid hand-rolled text layout, test across display scales and appearances.
 - **Helium (Chromium):** loved. Takeaway: this is the UX benchmark. It is Chromium-based, so it is not the performance-oriented target, but its look and feel is the reference for the tab strip and omnibox behaviour.
 - **Safari:** efficient but slow to feel responsive; menu bar and search bar placement are poor; profiles are awkward.
 
