@@ -1,76 +1,69 @@
 # 10 - Spike plan
 
-**Goal:** in one or two weekends, answer the questions that decide whether this project is worth continuing. Throwaway code is fine. This needs a Mac with Xcode.
+**Goal:** in one to three weekends, answer the questions that decide whether this project is worth continuing. Throwaway code is fine. This needs a Mac with Xcode. The research ([11](11-research-findings.md)) reordered the spikes by risk: **extensions first**, because they decide the "exactly two extensions" product. All WebKit claims so far come from WebKit `main`, not shipping macOS, so every spike below is also a check of that. Detailed plan: [12](12-implementation-plan.md).
 
-## Spike A - Shell and instant new tab (day 1)
+## Spike 1 - Proton Pass and uBOL on WKWebExtension (go/no-go, 1-2 days, do first)
 
-Build:
-- Xcode macOS app (AppKit lifecycle).
-- One window: custom tab strip (plain, no drag yet) + `NSTextField` omnibox + content area hosting a `WKWebView`.
-- Native new-tab view and the warm spare `WKWebView` (doc 02).
-- Menu items for new tab with `Cmd+T` and `Ctrl+T`.
+Unknowns: do both extensions load and work in a third-party host; `externally_connectable`; native-message replies; host permissions; MAIN-world passkey flow; uBOL's minimum macOS; DNR compile time; `init(appExtensionBundle:)`.
 
-Measure (`os_signpost` + Instruments):
-- key-down to omnibox first-responder
-- dropped characters when typing immediately after the shortcut (script with `CGEvent` or type by hand, 50 attempts)
-- spare hit rate
+Route (either):
+- **Test rig**: thin-patch DuckDuckGo (flip the extension allow-list, add local install, disable pixels/updater) and use its debug menu. Throwaway; never shipped. An unofficial fork (`AxxzyWasTaken/duckduckgo-extension-support`) already does this.
+- **Minimal host**: a bare AppKit app with `WKWebExtensionController`, tab/window protocols, popup via `NSPopover`, and delegate stubs.
 
-Pass: caret visible within one frame; no dropped characters.
+Steps:
+1. Hello-world extension to verify wiring.
+2. Build uBOL (`platform/mv3` Safari build); load the output directory; confirm blocking on a test page; grant host access; measure DNR compile time.
+3. Build Proton Pass Safari target (`BUILD_TARGET=safari pnpm run build:extension`); load it; log in, autofill, then passkey create and sign-in (webauthn.io, plus a cross-origin relying party). Answer `readFromClipboard`, `writeToClipboard`, `fetchRelatedOrigins`; ignore `credentials`, `refreshCredentials`, `environment`.
+4. Record unsupported APIs and minimum macOS.
 
-## Spike B - What does a plain WKWebView do in the background? (day 1-2)
+Pass: Proton password fill and uBOL blocking work. Passkeys working is strongly desired.
 
-Before building snapshot logic, characterise the problem:
-- Open 10-20 real sites (a mix: news, SPA, video, web app, maps).
-- Switch away for 1 min, 5 min, 30 min; also while memory is artificially constrained (e.g. run a memory-hog tool).
-- Observe on switch-back: blank flash? duration? is the process terminated (`webViewWebContentProcessDidTerminate`)? does state survive? is scroll preserved?
-- Compare with Safari doing the same sites.
+## Spike 2 - Shell and instant new tab (day 1)
 
-Output: table of behaviours. This tells us whether the blank is a dead process, an evicted layer, or just slow paint, and sets the pre-wake budget.
+Build an AppKit window with plain tab strip, `NSTextField` omnibox, content area, native new-tab view; `Cmd+T` and `Ctrl+T` menu items.
 
-## Spike C - Snapshot overlay and pre-wake (day 2-3)
+Measure (`os_signpost`, Instruments): key-down to omnibox first responder; dropped characters over 50 attempts; time from hover pre-wake to `didCommit` **with and without a spare web view** and with `interactionState` restore; whether WebKit already prewarms processes.
 
-Build:
-- Capture `takeSnapshot` on switch-away; store in memory.
-- On switch: show snapshot immediately, recreate web view, restore `interactionState`, swap on first paint.
-- Hover pre-wake with dwell timer.
-- Manual "sleep this tab" command to test without waiting for pressure.
+Pass: caret within one frame, no dropped characters. Keep a spare view only if it shows a worthwhile measured gain.
 
-Measure:
-- time to snapshot visible, time to live, blank frames (screen-record at 60 fps and inspect frames)
-- snapshot capture cost on heavy pages, and whether capture of hidden views works
-- scroll restoration fidelity
+## Spike 3 - Snapshot overlay and `interactionState` (day 2-3)
+
+Capture `takeSnapshot` on switch-away; on switch show the snapshot, recreate the view, restore `interactionState`, swap on first paint; manual "sleep this tab" command.
+
+Measure: time to snapshot visible/live; blank frames (screen-record at 60 fps); capture cost on heavy pages; whether capture of hidden or window-less views works; WebGL/video omission; scroll and SPA fidelity; blob size; whether `interactionState` is readable after process death.
 
 Pass: zero blank frames; live view ready before click in most hover cases.
 
-## Spike D - Memory-pressure sleep policy (day 3)
+## Spike 4 - Termination and memory-pressure sleep (day 3-4)
 
-- Implement `makeMemoryPressureSource` handler that sleeps LRU unprotected tabs.
-- Stress with a memory hog; confirm tabs sleep one at a time and wake correctly.
-- Confirm audio/video tabs are protected.
+- Characterise a plain `WKWebView` in the background (10-20 real sites; 1, 5, 30 minutes; memory constrained): blank on return? process terminated? state kept? Compare with Safari.
+- Handle `webViewWebContentProcessDidTerminate`: background tab becomes sleeping; selected tab reloads once. Kill a web process to test.
+- Memory-pressure handler sleeping LRU unprotected tabs one at a time; protect audio, capture, PiP, PDF, pinned and loading tabs.
+- Compare `.warning` vs `.critical` delivery on this machine (DuckDuckGo uses only `.critical` after 10 min idle; make the trigger configurable).
 
-## Spike E - Extensions (the go/no-go, day 4-6)
+## Spike 5 - Profiles (day 4)
 
-Highest risk. In order:
-1. Load a trivial `WKWebExtension` (e.g. hello-world content script) to verify wiring.
-2. Load **uBlock Origin Lite**; check it blocks on a test page. If not, build the `WKContentRuleList` fallback.
-3. Load **Proton Pass** extension: login autofill, then **passkey create/sign-in** against a test site (e.g. webauthn.io). Document exactly what works.
-4. Record unsupported APIs encountered.
+Two profiles with `WKWebsiteDataStore(forIdentifier:)`: different accounts on the same site; verify cookie, IndexedDB, service-worker and cache isolation and persistence across relaunch; proxy set before view creation; extension context per profile; teardown (release all views, then `remove(forIdentifier:)`).
 
-Pass: Proton Pass password fill works. Passkeys working is strongly desired; if not, decide the fallback (doc 05).
+## Spike 6 - Paint signal (day 4-5)
 
-## Spike F - Profiles (day 4)
+Compare `didCommit` + delay, `didFinish`, a `requestAnimationFrame` probe, and the private rendering-progress SPI (in an isolated flagged target) for flash count and latency.
 
-- Two profiles with `WKWebsiteDataStore(forIdentifier:)`; log in to the same site with different accounts; confirm isolation and persistence across relaunch.
+## Spike 7 - Platform checks and entitlement (parallel)
 
-## Decision after the spike
+- **File the `com.apple.developer.web-browser.public-key-credential` request now** (Account Holder only; weeks of lead time).
+- Test Netflix, Disney+, Max, Spotify, Apple Pay and password AutoFill; record honest feature claims.
+
+## Decision after the spikes
 
 | Outcome | Decision |
 | --- | --- |
-| A, C pass; E mostly passes | Proceed to Milestone 1 |
-| A, C pass; E fails (Proton Pass) | Decide: use Apple Passwords/other fallback, or pause until the API matures |
-| C shows blank frames unavoidable | Revisit approach (e.g. keep more tabs live, longer idle thresholds); project may still be worthwhile on policy alone |
+| Spike 1 passes; 2-3 pass | Proceed to Phase 1 ([12](12-implementation-plan.md)) with a from-scratch build |
+| Spike 1 fails for Proton Pass | Use Apple Passwords/other fallback, or pause until the API matures |
+| Spike 1 fails for uBOL | Build the `WKContentRuleList` fallback (after the licence decision) |
+| Spike 3 shows unavoidable blank frames | Revisit approach (more live tabs, longer idle thresholds); may still be worthwhile on policy alone |
 | Everything works but feels janky | Invest in AppKit polish before adding features |
 
 ## Write-up
 
-Record results in `docs/spike-results.md` with numbers and screenshots, and update docs 02, 03, 05 and 07 where assumptions turned out to be wrong.
+Record results in `docs/spike-results.md` with numbers and screenshots, and update docs 02, 03, 05, 07 and 11 where assumptions turned out to be wrong.
