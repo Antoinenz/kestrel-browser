@@ -15,8 +15,8 @@ Ranked roughly by how badly they could derail the project. Re-ranked after the r
    - **Apple Pay unsupported** on macOS WKWebView per an open bug (282078); nothing found for macOS 26.
    - **DRM unreliable** (Netflix errors, black screens reported in Orion; FairPlay missing under Catalyst); no public DRM entitlement found. Test per service per macOS release.
    - **System password AutoFill unreliable** in macOS WKWebView; rely on the extensions.
-   - **System passkeys** need the restricted `public-key-credential` entitlement (Account Holder request, weeks of lead time). Fallback only, since Proton handles its own.
-5. **Mac App Store is a poor fit.** Sandbox vs native messaging, default-browser registration (`setDefaultApplication` reported to fail with -54), and private SPI review risk. Plan direct distribution.
+   - **System passkeys** need the restricted `public-key-credential` entitlement (Account Holder request, weeks of lead time). Fallback only, since Proton handles its own. Not obtainable on a free Apple Developer account, so deferred.
+5. **Mac App Store is a poor fit.** Sandbox vs native messaging, default-browser registration (`setDefaultApplication` reported to fail with -54), and private SPI review risk. Plan direct distribution. The author has a free Apple Developer account: no Developer ID, notarisation or restricted entitlements, so releases are source builds or unsigned binaries (doc 12, section 11).
 6. **Snapshot and wake reliability.** `takeSnapshot` omits WebGL/video; hidden-view behaviour on shipping macOS unknown; `interactionState` reloads the page and its fidelity after process death is unknown. Capture-before-hide design avoids the worst case.
 7. **What actually causes Safari's blank wake.** Safari's discard policy is undocumented and the "~10 s decoded-image discard" claim is unconfirmed. The snapshot overlay helps in any case; the pre-wake budget needs measuring.
 8. **WKWebExtension fragility.** DuckDuckGo needs page-stub scripts, background-page recovery and a private match-pattern initializer; expect similar work and API churn across macOS releases.
@@ -31,8 +31,7 @@ Ranked roughly by how badly they could derail the project. Re-ranked after the r
 
 ## Open questions (owner decisions are in doc 12)
 
-- What did the user mean by Orion "projects" (Orion has no such feature)? (doc 04)
-- Cmd+T, Ctrl+T or both?
-- Personal use or public release? Licence choice? Who holds the Apple Developer account?
+- Licence: GPL-3.0 or MIT (undecided; doc 12, section 12).
+- Resolved by the owner: Orion "projects" was not a feature, new tab defaults to `Cmd+T` as a setting, personal use first with public release possible (unsigned or self-compiled), and a free Apple Developer account (doc 12, section 14).
 - Vertical or horizontal tab strip? (Chromium-style implies horizontal; confirm.)
 - Questions only a Mac can answer: [doc 11, section 7](11-research-findings.md#7-questions-only-a-mac-can-answer).
