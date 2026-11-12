@@ -2,7 +2,7 @@
 
 A macOS browser that pairs a **Chromium-style interface** (fast tab bar, familiar omnibox, sane profiles) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
 
-> Status: planning. No code yet. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md).
+> Status: planning. No code yet. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
 
 ## Why this exists
 
@@ -28,8 +28,14 @@ Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visu
 | [07-risks-and-open-questions.md](docs/07-risks-and-open-questions.md) | What could sink this, what to verify first |
 | [08-prior-art-and-reusable-code.md](docs/08-prior-art-and-reusable-code.md) | Projects to study or borrow from, licensing cautions |
 | [09-naming.md](docs/09-naming.md) | Name candidates |
-| [10-spike-plan.md](docs/10-spike-plan.md) | Weekend prototype and the measurements that decide go/no-go |
+| [10-spike-plan.md](docs/10-spike-plan.md) | Spikes (extensions first) and the measurements that decide go/no-go |
+| [11-research-findings.md](docs/11-research-findings.md) | Resolved research answers, marked Confirmed / Likely / Unknown, and what only a Mac can answer |
+| [12-implementation-plan.md](docs/12-implementation-plan.md) | Build-vs-fork decision, package layout, tab lifecycle, milestones, owner decisions |
+
+## Research material
+
+`reports/` and `research_notes/` hold the raw research behind docs 11 and 12 (the full report and the supporting notes, with source links). Docs 11 and 12 summarise them.
 
 ## A note on certainty
 
-These docs were written from knowledge of public Apple/WebKit APIs, without a Mac or Xcode available. API names and availability are believed correct but **anything marked "verify" has not been checked** and should be confirmed in Xcode / Apple docs before relying on it.
+Docs 00-10 were written without a Mac or Xcode. A later desk-research pass ([11](docs/11-research-findings.md)) resolved many "verify" items, but it read WebKit `main`, not shipping macOS, and nothing was run. Anything marked "verify" or "Unknown" still needs testing on a Mac.
