@@ -1,18 +1,21 @@
 # 08 - Prior art and reusable code
 
-> **Licensing caution.** Licence notes below are from memory and have **not** been checked against the repositories. Before copying any code, read the repo's actual LICENSE file and confirm compatibility with how this project will be distributed. GPL/AGPL code cannot be mixed into a differently-licensed closed or permissive project. Ideas and algorithms can be reimplemented freely; code cannot be copied without a compatible licence.
+> **Licensing caution.** Licences below were checked in the research (see [11](11-research-findings.md)), but re-read each repo's LICENSE before copying. GPL code cannot be mixed into a permissive or closed project. Ideas can be reimplemented freely. Licence choice for Kestrel itself is an open decision (doc 12). Not legal advice.
 
 ## Most relevant
 
-| Project | Engine | Why it matters | Reuse notes |
-| --- | --- | --- | --- |
-| **Orion (Kagi)** | WebKit, macOS | Closest existing product; WebKit + extension support + projects/workspaces | Closed source; study behaviour, not code. Also the cautionary tale on UI polish |
-| **Safari / WebKit** | WebKit | Reference for `WKWebView` behaviour and extension API semantics | WebKit source is open (BSD/LGPL mix). Read `WKWebExtension` sources for semantics. Safari itself is closed |
-| **Chromium / Helium** | Blink | UX benchmark: tab strip behaviour, omnibox ranking, keyboard shortcuts | Chromium is BSD-3 but deeply tied to its own C++ infrastructure; port *ideas* (e.g. omnibox scoring, tab drag rules), not code |
-| **GNOME Web (Epiphany)** | WebKitGTK | Another WebKit-based browser; useful to see how a WebKit app handles popups, downloads, permissions | GPL; different platform and toolkit. Reference only |
-| **Min** | Chromium (Electron) | Small, clean browser code; good for omnibox/UX ideas | Apache-2.0 (verify); JS/Electron so ideas only |
-| **Ladybird** | Own engine | Clean-room browser shell and chrome design | BSD-2 (verify); C++/Qt/AppKit mix, ideas only |
-| **Brave / Firefox** | Blink / Gecko | Reference for content blocking rule design, privacy features | MPL-2.0 (verify). Filter-list tooling is the useful part |
+| Project | Engine | Licence | Why it matters | Reuse notes |
+| --- | --- | --- | --- | --- |
+| **DuckDuckGo apple-browsers** (repo moved from `duckduckgo/macos-browser`) | WKWebView, AppKit | **Apache-2.0**; DuckDuckGo names, logos and the proprietary Duck Sans font are excluded and must be removed | Already ships a ~75-file WKWebExtension host, `TabSuspensionService`, snapshot renderer, `UnloadedTab` | **Primary reuse source**: vendor `SharedPackages/WebExtensions`, Navigation, Suggestions scoring, `TabLazyLoader`, `FindInPage`, `TabDragAndDropManager` after cutting pixel/config imports. Keep headers, mark modifications. Do not fork the whole app (doc 12) |
+| **Orion (Kagi)** | WebKit, macOS | Closed | Closest existing product | Study behaviour, not code. Cautionary tale on UI polish |
+| **Safari / WebKit** | WebKit | BSD/LGPL mix | Reference for `WKWebView` and `WKWebExtension` semantics | Read the sources (this research was read from `main`) |
+| **Chromium / Helium** | Blink | BSD-3 (Chromium); Helium GPL-3.0 | UX benchmark: tab strip, omnibox, shortcuts | Port ideas, not code |
+| **Ora** | WebKit, SwiftUI | **GPL-3.0** | Native macOS WebKit browser | Read-only reference unless Kestrel is GPL-3.0 |
+| **MacPin** | WebKit | **GPL-3.0** | Site-specific browser container | Read-only reference |
+| **Firefox iOS / Brave iOS** | WKWebView | **MPL-2.0** | `TabSessionStore` (interaction state persistence), content-blocking design | File-level copyleft: keep MPL files in a separate directory with headers |
+| **Ladybird** | Own engine | BSD-2 | Omnibox notes only. **Removed its AppKit UI on 2026-09-29** (now Qt); old `UI/AppKit` survives only in git history and drives its own engine | Ideas only |
+| **Min** | Electron | Apache-2.0 (not re-verified) | Omnibox/UX ideas | Ideas only |
+| **GNOME Web** | WebKitGTK | GPL | Popup/download/permission handling | Reference only |
 
 ## Specific components worth borrowing or studying
 
@@ -20,13 +23,13 @@
 | --- | --- | --- |
 | Omnibox ranking (history frecency, URL vs. search detection) | Chromium omnibox, Firefox "frecency", Min | Reimplement the scoring ideas; start simple (prefix match + recency/frequency) |
 | URL vs. search-query detection | Chromium `url_fixer`, Firefox URI fixup | Reimplement behaviour with `URLComponents` and a public-suffix check |
-| Public suffix list (for domain display, cookie scoping) | publicsuffix.org (MPL) | Data file usable under its licence; verify |
+| Public suffix list (for domain display, cookie scoping) | swift-psl (MIT); publicsuffix.org data (MPL) | Use the package |
 | Search suggestions | Search engine suggest endpoints (Google, DuckDuckGo, Kagi etc.) | Simple HTTP; check each provider's terms; make opt-in for privacy |
-| Content-blocker rule conversion | AdGuard SafariConverterLib | Verify licence and maintenance status |
+| Content-blocker rule conversion (fallback only; uBOL is primary) | AdGuard SafariConverterLib is **GPL-3.0**: keep out of the binary until the licence is decided. Permissive: Brave adblock-rust (MPL-2.0), TrackerRadarKit (Apache-2.0 code; data CC BY-NC-SA) | Not needed unless uBOL fails |
 | Favicon fetching | Standard `<link rel=icon>` / `/favicon.ico` logic | Implement via JS evaluation or scheme handler |
-| Tab strip drag/reorder/tear-off | Open-source AppKit tab-bar controls (search GitHub for AppKit tab-bar libraries); NSWindow tabbing is *not* a fit for a custom strip | Use as reference; likely custom |
-| SQLite layer | GRDB.swift (MIT, verify) | Good fit for history/bookmarks |
-| Sparkle (auto-update) | sparkle-project/Sparkle (MIT-like, verify) | Standard for non-App-Store Mac apps |
+| Tab strip drag/reorder/tear-off | No maintained, suitably licensed AppKit Chrome-style tab library was found; DuckDuckGo's 3k-line `TabBarViewController` is too coupled to copy; NSWindow tabbing is not a fit | Re-implement with an `NSCollectionView` strip |
+| SQLite layer | GRDB.swift (MIT) | Good fit for history/bookmarks |
+| Sparkle (auto-update) | sparkle-project/Sparkle (MIT-style; ship its full multi-notice LICENSE) | Use **>= 2.6.2** (earlier versions had a signature-check bypass) |
 
 ## What *not* to expect to borrow
 
