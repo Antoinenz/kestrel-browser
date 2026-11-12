@@ -1,6 +1,6 @@
 # Fork DuckDuckGo macOS browser (+ WKWebExtension) vs build Kestrel from scratch
 
-Snapshot: shallow clone of github.com/duckduckgo/apple-browsers at commit 8531546 (2026-11-11), read only, nothing built or run. Local clone: /private/tmp/claude-501/-Users-antoine-kestrel/75e7a61f-a0c3-4f60-a96b-2a9d2c5696a1/scratchpad/ddgfork/apple-browsers. Today is 2026-11-12. "Confirmed" = read in code/docs/GitHub API; "Inferred" = my reasoning.
+Snapshot: shallow clone of github.com/duckduckgo/apple-browsers at commit 8531546 (2026-11-11), read only, nothing built or run. Local clone was a scratch checkout, not retained. Today is 2026-11-12. "Confirmed" = read in code/docs/GitHub API; "Inferred" = my reasoning.
 
 Headline: the premise is out of date. DuckDuckGo's macOS app ALREADY contains a large, production-grade WKWebExtension implementation (about 75 Swift files reference WKWebExtension), including Chrome Web Store install, toolbar buttons, popups, permission prompts and native messaging. It is gated: only an allow-list of Bitwarden / 1Password / LastPass / iCloud Passwords / Dark Reader is installable by users, controlled by DDG's remote config. Proton Pass and uBlock Origin Lite are not in the allow-list. Third parties have already forked it to unlock arbitrary extensions.
 
