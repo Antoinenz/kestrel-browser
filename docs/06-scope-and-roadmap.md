@@ -1,0 +1,61 @@
+# 06 - Scope and roadmap
+
+Time figures are rough estimates for a solo developer comfortable with Swift/AppKit; they are not measured.
+
+## Milestone 0 - Spike (a weekend or two)
+
+See [10-spike-plan.md](10-spike-plan.md). Output: a go/no-go on the three core tricks and the extension question.
+
+## Milestone 1 - Daily-driver shell (approx. 1-3 months)
+
+Must have:
+- Window with Chromium-style tab strip and omnibox
+- Instant new tab (doc 02), warm spare pool
+- Tab switching with snapshot overlay and hover pre-wake (doc 03)
+- Memory-pressure sleep policy (doc 03)
+- Back/forward/reload/stop, URL entry with search-engine fallback
+- Omnibox suggestions: history + search suggestions (configurable engine)
+- Profiles with isolated data stores and a switcher (doc 04)
+- Tab tear-off into new windows and tab move between windows (the split-view substitute)
+- Downloads, find in page, printing, fullscreen, PiP
+- Popup / permission / auth / certificate handling
+- Content blocking baseline (doc 05)
+- Pinned tabs, reopen closed tab, session restore
+- Default-browser registration
+- Sensible menu bar (and keyboard shortcuts matching Chromium conventions where possible)
+
+## Milestone 2 - Extensions and sync-free polish
+
+- `WKWebExtension` hosting: Proton Pass (incl. passkeys, pending validation), uBlock Origin Lite
+- Bookmarks (bar + manager), import from Safari/Chrome
+- History UI, settings UI
+- Visual polish pass: eliminate misalignment/glitches; dark mode; accessibility (VoiceOver, keyboard navigation)
+
+## Milestone 3 - Differentiators
+
+- Projects (tab groups / workspaces; doc 04), sleep as a unit
+- Tunable sleep policy UI and a "memory/battery" panel
+- Customisable shortcuts
+
+## Deferred / explicitly not planned
+
+| Feature | Reason | Revisit if |
+| --- | --- | --- |
+| Split view | Rarely used by the target user; tear-off + OS window snapping covers it. Some users consider it a dealbreaker, so keep the layout model open to N panes | Others adopt the browser and ask for it |
+| Built-in password manager | Proton Pass covers it | Extension route fails |
+| Sync across devices | Large scope | Single-machine use proves limiting; CloudKit possible |
+| Chrome Web Store compatibility | Out of scope | Never, probably |
+| Own DevTools | Safari Web Inspector works via `isInspectable` | n/a |
+| Mobile apps | macOS only | n/a |
+
+## Rough sizing of the "annoying browser things"
+
+| Area | Effort | Notes |
+| --- | --- | --- |
+| Tab strip incl. drag/reorder/tear-off | Medium-high | Most UX-critical custom view |
+| Omnibox + suggestions | Medium | Ranking logic is borrowable (doc 08) |
+| Downloads | Medium | `WKDownload` |
+| Permissions/auth/cert UI | Medium | Many small dialogs |
+| Session restore | Low-medium | `interactionState` helps |
+| History/bookmarks storage | Low-medium | SQLite |
+| Extensions host | High, uncertain | Depends on API coverage |

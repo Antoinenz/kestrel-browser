@@ -1,0 +1,35 @@
+# Kestrel
+
+A macOS browser that pairs a **Chromium-style interface** (fast tab bar, familiar omnibox, sane profiles) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
+
+> Status: planning. No code yet. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md).
+
+## Why this exists
+
+| What Safari gets right | What Safari gets wrong | What Chrome-style browsers get right |
+| --- | --- | --- |
+| WebKit efficiency, battery, RAM | New-tab animation delays typing | Instant `new tab -> type` |
+| Clean look | Background tabs sleep too soon and wake to a blank page | Predictable tab behaviour |
+| Native media / system integration | Awkward menu bar, search bar placement, profiles | Familiar tab strip + omnibox, usable profiles |
+
+Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visual glitches) and **Helium** (loved the UX, but Chromium-based so not the efficiency target).
+
+## Docs
+
+| Doc | Contents |
+| --- | --- |
+| [00-vision.md](docs/00-vision.md) | Goals, non-goals, design principles |
+| [01-architecture.md](docs/01-architecture.md) | Stack, components, data model |
+| [02-instant-new-tab.md](docs/02-instant-new-tab.md) | How to make new tabs feel instant |
+| [03-tab-sleep-and-snapshots.md](docs/03-tab-sleep-and-snapshots.md) | Sleep policy, snapshot overlay, pre-wake |
+| [04-profiles.md](docs/04-profiles.md) | Profiles / data stores, projects idea |
+| [05-extensions-and-blocking.md](docs/05-extensions-and-blocking.md) | Proton Pass, uBlock Origin Lite, fallbacks |
+| [06-scope-and-roadmap.md](docs/06-scope-and-roadmap.md) | MVP, milestones, what is deferred (split view) |
+| [07-risks-and-open-questions.md](docs/07-risks-and-open-questions.md) | What could sink this, what to verify first |
+| [08-prior-art-and-reusable-code.md](docs/08-prior-art-and-reusable-code.md) | Projects to study or borrow from, licensing cautions |
+| [09-naming.md](docs/09-naming.md) | Name candidates |
+| [10-spike-plan.md](docs/10-spike-plan.md) | Weekend prototype and the measurements that decide go/no-go |
+
+## A note on certainty
+
+These docs were written from knowledge of public Apple/WebKit APIs, without a Mac or Xcode available. API names and availability are believed correct but **anything marked "verify" has not been checked** and should be confirmed in Xcode / Apple docs before relying on it.

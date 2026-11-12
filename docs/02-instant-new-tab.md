@@ -1,0 +1,31 @@
+# 02 - Instant new tab
+
+## The problem
+
+In Safari, opening a tab triggers an animation as the tab is added to the tab bar. Input is effectively delayed until it finishes. In Chrome, the shortcut gives an immediate new tab with the omnibox focused, and typing works straight away.
+
+## Cause
+
+This is a UI choice, not an engine limit. Since we own the UI, we can remove it.
+
+## Design
+
+1. **Focus first, draw second.** On the new-tab command: create the `Tab` model, set it selected, and make the omnibox first responder **synchronously on the same run-loop turn**. Any visual transition happens afterwards and never gates input.
+2. **No animation on the critical path.** Insert the tab into the strip with animation disabled (`NSAnimationContext.runAnimationGroup` with `duration = 0`, or `CATransaction.setDisableActions(true)`). If a subtle animation is wanted later, make it start after focus is set, run on layer properties only (opacity/transform), and keep it under ~100 ms.
+3. **Buffer keystrokes.** Since the omnibox is a real `NSTextField` that is already first responder, keystrokes land in it immediately. Verify there is no window where keys go to the previous tab's web view.
+4. **Warm spare web view.** Creating a `WKWebView` can spawn a WebContent process, which has a cost. Keep **one pre-created, blank `WKWebView`** in `WebViewFactory`. A new tab takes the spare and the factory immediately builds the next spare in the background (low priority).
+   - The new-tab page is native (an AppKit view, not a web page), so there is nothing to load before the user types.
+   - Spare must use the correct profile's `WKWebsiteDataStore`; keep one spare per active profile, or create lazily on profile switch (verify cost).
+5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. Provide both as configurable bindings. Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
+
+## Acceptance criteria
+
+- Press shortcut, then type immediately: **no dropped characters**, including when pressing keys within the first frame.
+- Time from key-down to omnibox caret visible is under one display frame (~16 ms) on the dev machine. Measure with a signpost (`os_signpost`) from `keyDown` to `becomeFirstResponder`.
+- Spare web view is ready for >99% of new-tab presses in normal use (log spare misses).
+
+## Edge cases
+
+- Rapid repeated new tabs (spare pool depth of 1 may run out): either build 2 spares or fall back to normal creation, still without blocking focus.
+- Opening a link in a new tab (middle click): can take the spare and start loading, not focus the omnibox.
+- Memory: one idle spare per profile is small; make it dismissible under memory pressure.
