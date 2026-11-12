@@ -16,7 +16,7 @@ This is a UI choice, not an engine limit. Since we own the UI, we can remove it.
 4. **Spare web view (optional, only if measured).** Creating a `WKWebView` can involve a WebContent process launch. Whether WebKit already prewarms processes for you is **unconfirmed**. Public reports put view creation at a few ms to 100+ ms, and one macOS 26.2 report says warm-up did not help a ~3 s delay. So: start with lazy creation when the user commits a URL, and keep a spare unattached view in `WebViewFactory` only if Spike 2 shows a worthwhile gain (see [11](11-research-findings.md)).
    - The new-tab page is native (an AppKit view, not a web page), so there is nothing to load before the user types.
    - If used, the spare must use the correct profile's `WKWebsiteDataStore`; keep one per active profile or create lazily on profile switch (verify cost), and release it before removing a data store (doc 04).
-5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. Provide both as configurable bindings (owner decision pending, see [12](12-implementation-plan.md)). Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
+5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. The default is `Cmd+T` (owner decision); the binding is a setting and `Ctrl+T` can be added as an alternative. Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
 
 ## Acceptance criteria
 

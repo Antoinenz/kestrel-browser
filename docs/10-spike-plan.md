@@ -20,7 +20,7 @@ Pass: Proton password fill and uBOL blocking work. Passkeys working is strongly 
 
 ## Spike 2 - Shell and instant new tab (day 1)
 
-Build an AppKit window with plain tab strip, `NSTextField` omnibox, content area, native new-tab view; `Cmd+T` and `Ctrl+T` menu items.
+Build an AppKit window with plain tab strip, `NSTextField` omnibox, content area, native new-tab view; a `Cmd+T` menu item (a setting; `Ctrl+T` as an alternative binding).
 
 Measure (`os_signpost`, Instruments): key-down to omnibox first responder; dropped characters over 50 attempts; time from hover pre-wake to `didCommit` **with and without a spare web view** and with `interactionState` restore; whether WebKit already prewarms processes.
 
@@ -51,7 +51,7 @@ Compare `didCommit` + delay, `didFinish`, a `requestAnimationFrame` probe, and t
 
 ## Spike 7 - Platform checks and entitlement (parallel)
 
-- **File the `com.apple.developer.web-browser.public-key-credential` request now** (Account Holder only; weeks of lead time).
+- **Deferred:** the `com.apple.developer.web-browser.public-key-credential` request needs a paid Developer Program account (the author has the free tier). Proton Pass handles its own passkeys, so this does not block.
 - Test Netflix, Disney+, Max, Spotify, Apple Pay and password AutoFill; record honest feature claims.
 
 ## Decision after the spikes
