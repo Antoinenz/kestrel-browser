@@ -33,7 +33,7 @@ Must have:
 
 ## Milestone 3 - Differentiators
 
-- Projects (tab groups / workspaces; doc 04), sleep as a unit
+- Tab groups (optional; doc 04), sleep as a unit
 - Tunable sleep policy UI and a "memory/battery" panel
 - Customisable shortcuts
 
