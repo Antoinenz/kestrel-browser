@@ -143,7 +143,7 @@ GRDB (MIT). Tables: profiles, windows, tabs (session restore: URL, title, favico
 
 | Action | Shortcut (to verify) |
 |---|---|
-| New tab | Cmd+T (and optionally Ctrl+T; see Decisions) |
+| New tab | Cmd+T by default; the binding is a setting (Ctrl+T possible as an alternative) |
 | Close tab | Cmd+W |
 | Reopen closed tab | Cmd+Shift+T |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab, Cmd+Option+Right / Left |
@@ -157,22 +157,41 @@ All bindings configurable (milestone 3).
 
 ## 11. Distribution
 
-- **Developer ID + Hardened Runtime + notarisation + Sparkle 2 (EdDSA), Sparkle >= 2.6.2** (earlier versions had a signature-check bypass).
-- **Not the Mac App Store**, because: sandbox limits native-messaging hosts (Proton Pass); `NSWorkspace.setDefaultApplication` reportedly fails with -54 in a sandbox; profile import needs temporary exceptions; private SPI is a review risk; GPL extensions and MAS terms conflict (general knowledge, unverified). DuckDuckGo ships both direct and MAS builds, so MAS stays technically possible later.
+Decided: **personal use first, with a public release kept possible even if that means unsigned builds or self-compiling.** The author holds a **free** Apple Developer account (no paid Developer Program membership).
+
+What the free account does and does not give (general knowledge of Apple's programs; verify against Apple's current documentation):
+- **Can:** build and sign with an Apple Development certificate, or ad-hoc ("Sign to Run Locally"), and run on the author's own Mac. An app compiled on the machine that runs it is not quarantined, so Gatekeeper does not block it.
+- **Cannot:** get a Developer ID certificate, notarise, or obtain restricted entitlements through the paid program (including `com.apple.developer.web-browser.public-key-credential`).
+
+Distribution tiers:
+1. **Personal (now):** Xcode build on the author's Mac with free-account or ad-hoc signing.
+2. **Public source release (supported from day one):** a README with build-from-source steps (Xcode version, how to pick a signing team or ad-hoc sign, one build script). Optionally, unsigned or ad-hoc binaries on GitHub Releases with instructions for getting past Gatekeeper (`xattr -dr com.apple.quarantine`, or System Settings > Privacy & Security > Open Anyway; the old right-click Open shortcut was reportedly removed in recent macOS, so verify). Self-compilers update with `git pull` and a rebuild.
+3. **Later, only if wanted:** pay for the Developer Program, then Developer ID + Hardened Runtime + notarisation + Sparkle 2 (EdDSA), **Sparkle >= 2.6.2** (earlier versions had a signature-check bypass), and file the passkey entitlement request.
+
+Design consequences:
+- Depend on no entitlement that needs paid membership. Keep entitlements minimal so anyone can self-compile with their own free team.
+- Native messaging for a non-Developer-ID build is unverified: DuckDuckGo restricts its native messaging to Developer ID builds and the reason was not established. Test in Spike 1 (Proton Pass needs only clipboard and related-origins replies, which Kestrel answers itself).
+- Run unsandboxed.
+
+Other points:
+- **Not the Mac App Store**, because: sandbox limits native-messaging hosts (Proton Pass); `NSWorkspace.setDefaultApplication` reportedly fails with -54 in a sandbox; profile import needs temporary exceptions; private SPI is a review risk; GPL extensions and MAS terms conflict (general knowledge, unverified). DuckDuckGo ships both direct and MAS builds, so MAS stays technically possible later. The MAS also needs a paid account.
 - Default browser: http/https URL types + `NSWorkspace.setDefaultApplication` with a System Settings fallback.
-- **Passkey entitlement**: request `com.apple.developer.web-browser.public-key-credential` **early**. Only the Account Holder can submit the form; approval can take weeks. Without it system passkeys (iCloud Keychain, security keys) fail with error 1004. It is a fallback only for Kestrel because Proton Pass handles its own passkeys.
+- **Passkey entitlement:** not obtainable on a free account, so deferred. Without it system passkeys (iCloud Keychain, security keys) fail with error 1004. Proton Pass handles its own passkeys, so this costs little for the stated needs.
 
 ## 12. Licensing options (not legal advice)
 
+Status: the owner will choose **GPL-3.0 or MIT**; undecided.
+
 | Option | Implication |
 |---|---|
-| **Apache-2.0** for Kestrel | Compatible with vendored DDG code, GRDB, Sparkle. Must never link GPL code. Allows later closed forks |
-| **GPLv3** for Kestrel | Allows linking SafariConverterLib, borrowing Ora/MacPin ideas as code, and bundling GPL extensions with a clean conscience; blocks MAS and permissive reuse; DDG's Apache code can be included |
+| **MIT** | Compatible with vendored Apache-2.0 DuckDuckGo code (keep its notices), GRDB and Sparkle. Must never link GPL code (SafariConverterLib, Ora, MacPin). Others may make closed forks |
+| **GPL-3.0** | Allows linking SafariConverterLib, borrowing from GPL projects, and shipping GPL extensions alongside releases with source obligations met. Apache-2.0 and MIT code can be included. No closed forks, and incompatible with the Mac App Store (already ruled out) |
 
-- **Keep AdGuard SafariConverterLib out of the binary until this is decided.**
+- **Lean (an opinion, not a decision): GPL-3.0.** Its main costs (no MAS, no closed forks) are already acceptable here, and it keeps SafariConverterLib and extension bundling open. Pick MIT if maximum reuse matters more.
+- No deadline yet: decide before vendoring any code or making the first public release. Until then **keep AdGuard SafariConverterLib and all other GPL code out of the binary**, so either choice stays open.
 - Proton Pass and uBOL are GPL-3.0 but loaded as separate data; fine for personal use. Bundling them in a distributed build is a question for counsel (source obligations).
-- Names, logos and data are separate from code licences (DDG marks, Duck Sans, TrackerRadar data CC BY-NC-SA).
-- Add `THIRD_PARTY.md` as soon as any code is vendored.
+- Names, logos and data are separate from code licences (DuckDuckGo marks, Duck Sans, TrackerRadar data CC BY-NC-SA).
+- Add `LICENSE` and `THIRD_PARTY.md` when code lands.
 
 ## 13. Phased milestones
 
@@ -190,7 +209,7 @@ Each spike maps to the unknowns in [doc 11, section 7](11-research-findings.md#7
 | 4. Termination + memory pressure | Auto-reload behaviour, `.warning` vs `.critical`, what a blank wake is | Sleeps one tab at a time under pressure; killed process recovers; default trigger chosen |
 | 5. Profiles | Isolation of cookies, IndexedDB, service workers, cache; per-profile extension contexts; proxy; teardown | Two profiles isolated across relaunch; teardown clean |
 | 6. Paint signal | `didCommit`+delay vs rAF probe vs SPI | One signal chosen with measured flash count |
-| 7. Platform checks + entitlement | DRM sites, Apple Pay, AutoFill, passkey sheet | Honest feature list; entitlement request filed |
+| 7. Platform checks + entitlement | DRM sites, Apple Pay, AutoFill, passkey sheet | Honest feature list; entitlement request deferred (free account) |
 
 Tasks, checklist form:
 - [ ] Build throwaway DDG test rig (or minimal host); load uBOL and Proton Pass Safari builds
@@ -217,22 +236,22 @@ Exit: usable as the author's daily browser for a week without a blank wake.
 - [ ] Proton Pass (native messages) and uBOL working; fallback rules only if needed
 - [ ] Bookmarks, history UI, settings, import
 - [ ] Polish pass: alignment, dark mode, VoiceOver, 1x/2x screenshot tests
-- [ ] Sparkle + notarised build pipeline
+- [ ] Release pipeline: one build script, README build-from-source steps, unsigned or ad-hoc GitHub Release (Sparkle and notarisation only if a paid membership is added)
 
 Exit: both extensions work in daily use; no known visual glitches.
 
 ### Phase 3 - Differentiators
 - [ ] Hover pre-wake tuned by metrics; memory/battery panel
 - [ ] Customisable shortcuts and sleep policy UI
-- [ ] Optional: project/group concept (depends on decision (a))
+- [ ] Optional: tab groups (post-v1; Orion "projects" was not a feature, see decision (a))
 - [ ] Optional: notification bridge (Notification API to `UNUserNotificationCenter`, open tabs only)
 
 ## 14. Decisions for the owner
 
-| # | Decision | Context |
+| # | Decision | Outcome |
 |---|---|---|
-| a | What did you mean by Orion "projects"? | Orion has no feature by that name. Closest candidates: Profiles as Apps (separate Dock apps per profile), containers, or tab grouping. Determines whether doc 04's "Projects" idea is a profile feature, a tab-group feature, or dropped |
-| b | New tab shortcut: Cmd+T, Ctrl+T, or both? | Chrome on macOS uses Cmd+T; the original request mentioned Ctrl+T |
-| c | Licence: Apache-2.0 or GPLv3? | Section 12; affects SafariConverterLib, MAS, bundling extensions |
-| d | Personal use or public release? | Affects notarisation, Sparkle, licence checks, trademark check on the name, entitlement urgency |
-| e | Who holds the Apple Developer account? | Passkey entitlement and Developer ID require the Account Holder to act; lead time is weeks |
+| a | Orion "projects" | **Resolved:** meant "liked the project", i.e. Orion as a whole project/app, not a feature. No projects or workspaces feature is planned (tab groups stay an optional post-v1 idea) |
+| b | New tab shortcut | **Resolved:** a setting, default `Cmd+T` |
+| c | Licence | **Open:** GPL-3.0 or MIT (section 12) |
+| d | Personal or public | **Resolved:** personal first; keep public release possible even if that means unsigned binaries or self-compiling (section 11) |
+| e | Apple Developer account | **Resolved:** the author holds a free account. No Developer ID, notarisation or restricted entitlements until a paid membership is added |
