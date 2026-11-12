@@ -1,32 +1,38 @@
 # 07 - Risks and open questions
 
-Ranked roughly by how badly they could derail the project.
+Ranked roughly by how badly they could derail the project. Re-ranked after the research in [11](11-research-findings.md). WebKit behaviour cited is from WebKit `main`, not shipping macOS.
 
 ## High
 
-1. **Proton Pass (especially passkeys) may not work through `WKWebExtension`.** If it cannot, the browser is not daily-drivable for this user. Validate in the spike before investing in polish. Fallbacks in doc 05.
-2. **Scope creep: "build a browser".** The long tail (popups, auth, downloads, edge-case media) is where hobby browsers die. Mitigation: strict v1 scope (doc 06), borrow aggressively (doc 08), dogfood early.
-3. **UI quality bar.** The reference failure was Orion's visual glitches. Mitigation: AppKit + system text controls, screenshot tests, test across scales/appearances.
+1. **Proton Pass and uBOL may not run under `WKWebExtension` in a third-party host.** Both manifests ask only for permissions WebKit implements, but nobody has been seen running either one. Decides the product; Spike 1 first. Passkeys are less of a worry than before: Proton handles them itself via a MAIN-world script (no Apple entitlement), though cross-origin passkeys are a plausible failure. Fallbacks in doc 05.
+2. **Scope creep: "build a browser".** Mitigation: strict v1 scope (doc 06), vendor DuckDuckGo's Apache-2.0 extension host and leaf packages (doc 08).
+3. **UI quality bar.** The reference failure was Orion's visual glitches. Mitigation: AppKit + system text controls, screenshot tests, 1x/2x and light/dark.
 
 ## Medium
 
-4. **Safari-only integrations** third-party WebKit apps may lack or need entitlements for. Candidates to check against Apple docs: DRM streaming (e.g. FairPlay for Netflix-class sites), Apple Pay on the web, platform passkeys / iCloud Keychain, Safari-specific autofill, iCloud Tabs, and similar. Unknown; verify. For this user passwords/passkeys go through Proton Pass, so the platform-passkey question matters mostly as a fallback.
-5. **Snapshot reliability.** `takeSnapshot` on off-screen or hidden views, and on heavy pages, may be blank or slow. The capture-on-switch-away design avoids the worst case; verify.
-6. **What actually causes Safari's blank wake.** If the blank is caused by compositing/paint latency rather than a dead process, the snapshot overlay still helps, but the pre-wake budget changes. Characterise in spike.
-7. **Site compatibility.** Inherits WebKit's behaviour; some Chrome-first sites will break. User-agent override can help in a few cases.
-8. **uBlock Origin Lite compatibility** with `WKWebExtension`; fallback is native content rules with less power.
+4. **Platform gaps in WKWebView apps (now known):**
+   - **Web Push unsupported** (Apple DTS); open tabs only via a Notification API bridge.
+   - **Apple Pay unsupported** on macOS WKWebView per an open bug (282078); nothing found for macOS 26.
+   - **DRM unreliable** (Netflix errors, black screens reported in Orion; FairPlay missing under Catalyst); no public DRM entitlement found. Test per service per macOS release.
+   - **System password AutoFill unreliable** in macOS WKWebView; rely on the extensions.
+   - **System passkeys** need the restricted `public-key-credential` entitlement (Account Holder request, weeks of lead time). Fallback only, since Proton handles its own.
+5. **Mac App Store is a poor fit.** Sandbox vs native messaging, default-browser registration (`setDefaultApplication` reported to fail with -54), and private SPI review risk. Plan direct distribution.
+6. **Snapshot and wake reliability.** `takeSnapshot` omits WebGL/video; hidden-view behaviour on shipping macOS unknown; `interactionState` reloads the page and its fidelity after process death is unknown. Capture-before-hide design avoids the worst case.
+7. **What actually causes Safari's blank wake.** Safari's discard policy is undocumented and the "~10 s decoded-image discard" claim is unconfirmed. The snapshot overlay helps in any case; the pre-wake budget needs measuring.
+8. **WKWebExtension fragility.** DuckDuckGo needs page-stub scripts, background-page recovery and a private match-pattern initializer; expect similar work and API churn across macOS releases.
+9. **uBOL's macOS floor** may exceed 15.4 (Safari manifest); and DNR compile time is unmeasured.
 
 ## Low
 
-9. **Apple API churn.** `WKWebExtension` is relatively new; expect changes across macOS releases.
-10. **Distribution.** Notarisation and a Developer ID certificate are needed to share outside the Mac App Store. Mac App Store sandboxing may constrain a browser; plan for direct distribution.
-11. **Process-pool / process-model changes.** `WKProcessPool` is deprecated and no longer a lever for process control; do not design around it.
+10. **Site compatibility.** Inherits WebKit's behaviour; user-agent override helps a little.
+11. **Licensing.** Proton Pass/uBOL are GPL-3.0 (fine as separate data for personal use; bundling is a counsel question). SafariConverterLib is GPL-3.0. See doc 08 and 12.
+12. **Process-model changes.** `WKProcessPool` is deprecated. WebKit's process limit (400) is not the real constraint; memory is.
+13. **Trademark** on the name is unchecked (doc 09).
 
-## Open questions to answer before or during the spike
+## Open questions (owner decisions are in doc 12)
 
-- Exactly which Apple APIs/entitlements apply to default browsers on macOS (passkeys, DRM)?
-- What does the user mean by "projects" and which parts are valuable? (doc 04)
-- Preferred shortcut for new tab: `Cmd+T`, `Ctrl+T`, or both?
-- Vertical or horizontal tab strip? (Request says Chromium-style tab bar, i.e. horizontal. Confirm.)
-- Distribution intent: personal use only, or release to others? (Affects polish, update mechanism, signing.)
-- Minimum macOS version to target.
+- What did the user mean by Orion "projects" (Orion has no such feature)? (doc 04)
+- Cmd+T, Ctrl+T or both?
+- Personal use or public release? Licence choice? Who holds the Apple Developer account?
+- Vertical or horizontal tab strip? (Chromium-style implies horizontal; confirm.)
+- Questions only a Mac can answer: [doc 11, section 7](11-research-findings.md#7-questions-only-a-mac-can-answer).
