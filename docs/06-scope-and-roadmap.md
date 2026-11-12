@@ -4,13 +4,13 @@ Time figures are rough estimates for a solo developer comfortable with Swift/App
 
 ## Milestone 0 - Spike (a weekend or two)
 
-See [10-spike-plan.md](10-spike-plan.md). Output: a go/no-go on the three core tricks and the extension question.
+See [10-spike-plan.md](10-spike-plan.md); detailed phases in [12-implementation-plan.md](12-implementation-plan.md). Output: a go/no-go on the three core tricks and the extension question.
 
 ## Milestone 1 - Daily-driver shell (approx. 1-3 months)
 
 Must have:
 - Window with Chromium-style tab strip and omnibox
-- Instant new tab (doc 02), warm spare pool
+- Instant new tab (doc 02); spare web view only if Spike 2 justifies it
 - Tab switching with snapshot overlay and hover pre-wake (doc 03)
 - Memory-pressure sleep policy (doc 03)
 - Back/forward/reload/stop, URL entry with search-engine fallback
@@ -45,6 +45,9 @@ Must have:
 | Built-in password manager | Proton Pass covers it | Extension route fails |
 | Sync across devices | Large scope | Single-machine use proves limiting; CloudKit possible |
 | Chrome Web Store compatibility | Out of scope | Never, probably |
+| Mac App Store distribution | Sandbox limits native-messaging hosts and default-browser registration; private SPI is a review risk; GPL friction. Ship Developer ID + Sparkle first | Direct distribution proves limiting (DuckDuckGo ships an MAS build, so it is possible) |
+| Web Push | Does not work in WKWebView apps (Apple DTS). Optional bridge: Notification API to `UNUserNotificationCenter` for open tabs only | Apple adds support |
+| Apple Pay on the web | Reported unsupported in macOS WKWebView (open WebKit bug 282078) | Bug is fixed |
 | Own DevTools | Safari Web Inspector works via `isInspectable` | n/a |
 | Mobile apps | macOS only | n/a |
 
@@ -58,4 +61,4 @@ Must have:
 | Permissions/auth/cert UI | Medium | Many small dialogs |
 | Session restore | Low-medium | `interactionState` helps |
 | History/bookmarks storage | Low-medium | SQLite |
-| Extensions host | High, uncertain | Depends on API coverage |
+| Extensions host | Medium-high, uncertain | DuckDuckGo's Apache-2.0 host is a port source (notes estimate 2-4 weeks); compatibility of Proton Pass and uBOL is the unknown |
