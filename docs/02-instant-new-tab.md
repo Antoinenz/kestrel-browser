@@ -13,16 +13,16 @@ This is a UI choice, not an engine limit. Since we own the UI, we can remove it.
 1. **Focus first, draw second.** On the new-tab command: create the `Tab` model, set it selected, and make the omnibox first responder **synchronously on the same run-loop turn**. Any visual transition happens afterwards and never gates input.
 2. **No animation on the critical path.** Insert the tab into the strip with animation disabled (`NSAnimationContext.runAnimationGroup` with `duration = 0`, or `CATransaction.setDisableActions(true)`). If a subtle animation is wanted later, make it start after focus is set, run on layer properties only (opacity/transform), and keep it under ~100 ms.
 3. **Buffer keystrokes.** Since the omnibox is a real `NSTextField` that is already first responder, keystrokes land in it immediately. Verify there is no window where keys go to the previous tab's web view.
-4. **Warm spare web view.** Creating a `WKWebView` can spawn a WebContent process, which has a cost. Keep **one pre-created, blank `WKWebView`** in `WebViewFactory`. A new tab takes the spare and the factory immediately builds the next spare in the background (low priority).
+4. **Spare web view (optional, only if measured).** Creating a `WKWebView` can involve a WebContent process launch. Whether WebKit already prewarms processes for you is **unconfirmed**. Public reports put view creation at a few ms to 100+ ms, and one macOS 26.2 report says warm-up did not help a ~3 s delay. So: start with lazy creation when the user commits a URL, and keep a spare unattached view in `WebViewFactory` only if Spike 2 shows a worthwhile gain (see [11](11-research-findings.md)).
    - The new-tab page is native (an AppKit view, not a web page), so there is nothing to load before the user types.
-   - Spare must use the correct profile's `WKWebsiteDataStore`; keep one spare per active profile, or create lazily on profile switch (verify cost).
-5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. Provide both as configurable bindings. Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
+   - If used, the spare must use the correct profile's `WKWebsiteDataStore`; keep one per active profile or create lazily on profile switch (verify cost), and release it before removing a data store (doc 04).
+5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. Provide both as configurable bindings (owner decision pending, see [12](12-implementation-plan.md)). Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
 
 ## Acceptance criteria
 
 - Press shortcut, then type immediately: **no dropped characters**, including when pressing keys within the first frame.
 - Time from key-down to omnibox caret visible is under one display frame (~16 ms) on the dev machine. Measure with a signpost (`os_signpost`) from `keyDown` to `becomeFirstResponder`.
-- Spare web view is ready for >99% of new-tab presses in normal use (log spare misses).
+- If a spare is kept: it is ready for >99% of new-tab presses in normal use (log spare misses), and the measured gain justifies it.
 
 ## Edge cases
 
