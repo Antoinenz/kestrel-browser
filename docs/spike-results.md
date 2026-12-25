@@ -24,3 +24,48 @@ Limits of this machine:
 - Free disk is tight for a DuckDuckGo or Proton WebClients checkout and build.
 
 Still open for Spike 1: everything at runtime (background start, Proton login, autofill, passkeys, native messages, uBOL blocking, rule compile time).
+
+## Spike 1: extensions (2026-12-25, hands-on part still to do)
+
+**Method:** a small AppKit app in [`spikes/01-extensions`](../spikes/01-extensions/) with its own `WKWebExtensionController`. It loads the installed Safari copies (Proton Pass 1.45.0, uBlock Origin Lite 2026.1218.1630) and grants what their manifests ask for. Same Mac as the preflight, with the display off, so every page counted as hidden.
+
+### uBlock Origin Lite: passes
+
+Six ad and tracker scripts and one ordinary script were loaded into `example.com`.
+
+| | Ran for real | Blocked | Replaced by a stand-in | Ordinary script |
+| --- | --- | --- | --- | --- |
+| Without uBOL | 6 | 0 | 0 | loaded |
+| With uBOL | 0 | 3 | 3 | loaded |
+
+| Start | Blocking begins after |
+| --- | --- |
+| First ever (2 runs) | 7.9 s and 7.8 s |
+| Later, rules already compiled (3 runs) | 0.88 s, 0.78 s and 0.78 s |
+
+- No errors on `example.com`, its popup works, and it reports "optimal" mode, so host access is in effect.
+- Pages opened before blocking begins are not filtered. Kestrel should hold the first page load until the rules are ready, and show progress on the first install.
+- Not tested: hiding page elements, "complete" mode, real sites.
+
+### Proton Pass: works as far as it can be tested without an account
+
+| Check | Result |
+| --- | --- |
+| Background script starts | yes, in 0.54 s, no errors |
+| `account.proton.me` can message the extension (`externally_connectable`) | yes, it replied `success` |
+| Passkey script wraps `navigator.credentials.create` on webauthn.io | yes |
+| Popup | shows its sign-in screen |
+| Native messages seen | `environment` only; an empty reply was accepted |
+| Sign-in, filling a login, creating and using a passkey, clipboard | **not tested, needs a Proton account** |
+
+- **The extension ID matters.** Proton's site only talks to `me.proton.pass.catalyst.safari-extension (2SB5Z68H26)`, so `WKWebExtensionContext.uniqueIdentifier` must be set to the bundle id and team id in that form.
+- **`credentials` and `refreshCredentials` carry login tokens** to the host app. Never log or store them.
+- `baseURL` and `uniqueIdentifier` should stay the same between launches, or the extension loses its storage. The app sets both; losing storage without them was not tried.
+
+### Hidden pages (matters for docs 02 and 03)
+
+- Timers are slowed, not stopped: 40 one-second timers took 70 s. `inactiveSchedulingPolicy = .none` made no difference over that time.
+- No animation frames run, so CSS fade-ins never finish. Proton's popup was an empty background until its animations were ended by script. A tab woken before it is shown can look blank in the same way, and a `requestAnimationFrame` probe (Spike 6) cannot fire until the tab is visible.
+- `takeSnapshot` of a popup's web view that was in no window gave an empty image. The same view gave a correct one once it was inside a window.
+
+**So far:** go. The hands-on part decides it.

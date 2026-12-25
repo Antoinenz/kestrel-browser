@@ -27,7 +27,7 @@ Proton Pass is GPL-3.0 with a first-class MV3 Safari build (v1.44.0 reviewed). I
 
 Native messages in the Safari build: Kestrel must answer `readFromClipboard` and `writeToClipboard` (`NSPasteboard`) and `fetchRelatedOrigins` (`URLSession`, reply `{body,status,finalUrl}`); it can reply empty to `credentials`, `refreshCredentials` and `environment`.
 
-Still **unknown until tested** (Spike 1): whether it runs at all in a third-party host, `externally_connectable` (Proton login), `init(appExtensionBundle:)` for loading another vendor's `.appex`, and passkeys on cross-origin sites (extension fetches are tagged `Sec-Fetch-Site: cross-site`). Build the Safari target from source (`BUILD_TARGET=safari pnpm run build:extension`); the Chrome zip is the wrong build.
+Spike 1 showed that it runs in our own app from the installed `.appex` and that its login page can reach it, if `uniqueIdentifier` is set to `me.proton.pass.catalyst.safari-extension (2SB5Z68H26)` ([results](spike-results.md)). Still **unknown until tested**: signing in, filling, and passkeys, especially on cross-origin sites (extension fetches are tagged `Sec-Fetch-Site: cross-site`). Build the Safari target from source (`BUILD_TARGET=safari pnpm run build:extension`); the Chrome zip is the wrong build.
 
 Fallbacks if it does not work: web vault in a pinned tab (poor); Apple Passwords / system AutoFill (system passkeys need the restricted public-key-credential entitlement; system AutoFill in macOS WKWebView is unreliable); native integration later.
 

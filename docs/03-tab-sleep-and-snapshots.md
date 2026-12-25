@@ -53,6 +53,7 @@ Start step 2 **before** the user finishes the switch:
 - **Predictive switching:** on `Ctrl+Tab` / `Cmd+Option+Arrow`, wake the next tab in MRU/adjacent order as soon as the shortcut starts.
 - **Prefetch neighbours:** keep the previous tab (the "A-B-A" toggle) warm longer than other tabs.
 - Wake work should be low priority and cancellable (if the user moves on, drop it).
+- A page that is not visible yet runs no animation frames ([measured](spike-results.md)), so a site that fades in is still blank when its tab is shown. Keep the snapshot up until it has really painted.
 
 Goal: for hover or shortcut switching, the live page is usually ready by the time the user clicks, and the snapshot covers the remainder.
 

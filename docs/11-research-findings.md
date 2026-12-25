@@ -33,10 +33,10 @@ Resolved answers to the "verify" items in docs 00-10. Source: [`reports/Kestrel 
 | Safari passkey support in Proton since v1.32.7 | Confirmed | [CHANGELOG](https://github.com/ProtonMail/WebClients/blob/main/applications/pass-extension/CHANGELOG.md) |
 | Passkeys on cross-origin sites may fail because extension fetches are tagged `Sec-Fetch-Site: cross-site` | Likely | report |
 | Orion reports of Proton passkeys are mixed (one cause suggested: cross-world `instanceof ArrayBuffer`) but concern Orion's own layer | Likely (snippets); not predictive | report |
-| Either extension actually running in a third-party WKWebExtension host | Unknown (no first-hand report) | Spike 1 |
-| `externally_connectable` support (Proton login session fork from account.proton.me) | Unknown | Spike 1 |
-| `init(appExtensionBundle:)` with another vendor's installed `.appex`: Proton Pass and uBOL both parse without errors on macOS 27.0.1; running them is untested | Confirmed (parsing) / Unknown (running) | [spike results](spike-results.md) |
-| uBOL DNR compile time for full rulesets | Unknown | Spike 1 |
+| Either extension actually running in a third-party WKWebExtension host: uBOL blocks and its popup works; Proton Pass starts and shows its sign-in popup. Proton sign-in, filling and passkeys are untested | Confirmed (macOS 27.0.1) / Unknown (Proton with an account) | [spike results](spike-results.md) |
+| `externally_connectable`: `account.proton.me` can message the extension if `uniqueIdentifier` is `me.proton.pass.catalyst.safari-extension (2SB5Z68H26)`; the login itself is untested | Confirmed (messaging) / Unknown (login) | [spike results](spike-results.md) |
+| `init(appExtensionBundle:)` with another vendor's installed `.appex`: Proton Pass and uBOL both load and run on macOS 27.0.1 | Confirmed | [spike results](spike-results.md) |
+| uBOL rule compile time with its default rulesets: blocking begins about 7.8 s after the first ever start, about 0.8 s after later ones (M1) | Confirmed | [spike results](spike-results.md) |
 | Build route: Proton `BUILD_TARGET=safari pnpm run build:extension`; uBOL `platform/mv3` Safari build; load output directories. The Chrome Proton zip adds `offscreen`/`webRequest` and lacks Safari workarounds | Confirmed (from notes) | report |
 | DuckDuckGo's host code uses page-stub user scripts (third-party extensions hang on first missing Chrome API), a private match-pattern initializer (MAS risk), and heavy background-page recovery code | Confirmed | `SharedPackages/WebExtensions` in apple-browsers |
 
