@@ -17,7 +17,7 @@ Helium's interface on Safari's engine: calm, compact and quick, with WebKit's ef
 
 ## Non-goals (v1)
 
-- **Split view.** Rarely used by the target user. Workflow substitute: tear a tab out into its own window and use macOS window snapping, which also allows independent tab switching on each side. The architecture should not make split view impossible later (see 01-architecture), but it is not built.
+- **Split view.** Wanted later, not a priority. Until then, tear a tab out into its own window and use macOS window snapping. The layout must be able to hold more than one page (see 01-architecture).
 - Heavy theming / hyper-customisation.
 - Chromium extension compatibility in general. Only what the target user depends on (see 05).
 - Built-in password manager. Proton Pass handles passwords and its own passkeys.

@@ -44,7 +44,7 @@ Must have:
 
 | Feature | Reason | Revisit if |
 | --- | --- | --- |
-| Split view | Rarely used by the target user; tear-off + OS window snapping covers it. Some users consider it a dealbreaker, so keep the layout model open to N panes | Others adopt the browser and ask for it |
+| Split view | Wanted, but other things matter more to the owner; tear-off + OS window snapping covers it meanwhile. Keep the layout model open to N panes | Milestone 3 is done, or it turns out to be easy |
 | Built-in password manager | Proton Pass covers it | Extension route fails |
 | Sync across devices | Large scope | Single-machine use proves limiting; CloudKit possible |
 | Chrome Web Store compatibility | Out of scope | Never, probably |

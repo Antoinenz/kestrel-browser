@@ -1,6 +1,6 @@
 # 13 - Helium as the model
 
-[Helium](https://helium.computer) is the main reference for how Kestrel looks and behaves (owner, 2026-12-25: "copy a LOT", "love almost all of the features", plus "a few of my own"). This lists what Helium has and what Kestrel does with it. Read from its site and the patches in [imputnet/helium](https://github.com/imputnet/helium) on 2026-12-25.
+[Helium](https://helium.computer) is the main reference for how Kestrel looks and behaves (owner, 2026-12-25: "copy a LOT", "love almost all of the features", plus "a few of my own"). Most of its features are wanted; the order below is about what comes first, not what is left out. This lists what Helium has and what Kestrel does with it. Read from its site and the patches in [imputnet/helium](https://github.com/imputnet/helium) on 2026-12-25.
 
 **What can be reused.** Helium is GPL-3.0, like Kestrel, so its code, sizes and wording may be borrowed with credit. In practice it is a set of patches to Chromium's C++ interface, so behaviour and measurements carry over and code mostly does not. Its name, logo and the assets in `helium-nonfree-assets` are not ours to use. `helium-services` is AGPL-3.0.
 
@@ -15,7 +15,7 @@
 | **Dynamic**: like Classic, but the tab strip is gone while there is one tab | Same | 1, after Classic |
 | **Vertical**: tabs at the side, left or right, can be collapsed, can open on hover | Same | 3 |
 | **Frameless mode**: the interface hides and slides in at the edges; toolbar or sidebar can be pinned | Same. Must never delay focusing the address bar | 3 |
-| Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes | 1 |
+| Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes ([measured](#measured-from-the-pictures)) | 1 |
 | Centred address bar, short address (site name only), load progress bar, each optional | Same | 2 |
 | Choose which buttons the toolbar shows | Same | 2 |
 | Empty new tab page | Already so: native and empty ([02](02-instant-new-tab.md)) | 1 |
@@ -32,7 +32,7 @@
 | Copy URL from the tab menu and with a shortcut; close tabs to the left; mute | Same | 1 |
 | Pinned tabs that are the same in every window, survive closing, and remember their home address; links to other sites open outside the pin | Same | 2 |
 | Tab groups | Already an idea | 3 |
-| Split view | Stays deferred, because tear-off covers it for the owner | not planned |
+| Split view: two pages side by side, shown as two half-width tabs | Wanted, low priority. Tear-off covers it until then | after 3 |
 
 ## Address bar and search
 
@@ -65,10 +65,53 @@
 | Automatic updates (Sparkle) | Needs a paid Apple account to be smooth ([12](12-implementation-plan.md), section 11) | 3 |
 | Widevine on request | WebKit uses Apple's FairPlay instead; Spike 7 tests which services play | n/a |
 
+## Measured from the pictures
+
+Every picture on helium.computer was looked at on 2026-12-25 (there are no videos). The window pictures are drawn at 1.383 pixels per point; sizes here are in points.
+
+**Rows.** Everything sits on one grid: 28 high, 3 apart.
+
+| Layout | Height above the page | How |
+| --- | --- | --- |
+| Classic | 65 | 3 + 28 tabs + 3 + 28 toolbar + 3 |
+| Compact, and Dynamic with one tab | 34 | 3 + 28 + 3 |
+| Dynamic with more tabs | 65 | Toolbar first, tabs **below** it |
+| Vertical | 34 | Toolbar on top, sidebar 200 wide |
+| Frameless | 3 | Only the border around the page |
+
+**The page** is a rounded panel inside the window: 3 from the edges, corners of 8 to 9, a hairline border.
+
+**Tabs**
+- The current tab is a filled rounded rectangle (corner 8) in the same colour as the address bar. Other tabs have no background, only a hairline 16 high between them.
+- Icon, then title. A long title fades out at the end; no "…".
+- The close button shows on the current tab.
+- The new tab button follows the last tab. With no tab strip it moves into the toolbar.
+- Vertical tabs are 30 high, one every 32, with a faded "New Tab" row after the last. Pinned tabs are outlined tiles in a row at the top. A group is a solid coloured bar with its name and an arrow. A split pair is two half-width tabs in one row.
+
+**Address bar**
+- Shows only the site name (`wikipedia.org`). Centred on the window and at most 700 wide in Dynamic and Vertical; at the left in Classic and Compact. Compact gives it about 350 and the tabs the rest.
+- Site settings at its left end, bookmark star at its right end.
+- After a bang the site's name goes in front of the words, with a thin line between: `Wikipedia | Banana radiation`. The first suggestion says where it goes: "Banana radiation - Wikipedia Search".
+
+**Colours**
+
+| | Light | Dark |
+| --- | --- | --- |
+| Window | `#ffffff` | `#1d1f1c` |
+| Current tab, address bar | `#e8e8e8` | `#3b3d3a` |
+| Hairlines | `#ececec` | `#2f3034` |
+
+**Small things worth having**
+- "Link copied" appears for a moment at the top right of the page.
+- A woken tab shows a small gauge in the address bar. It says how much memory sleeping saved and has a button to never put that site to sleep.
+- The tab menu works on several selected tabs: New Tab Below, New Split View, Add to Group, Move to Another Window, Copy URLs, Reload, Duplicate, Pin, Mute Sites, Hibernate, Close, Close Others, Close Above, Close Below.
+
 ## Kestrel's own
 
-- WebKit: less memory and battery use, the reason for the project.
+The first three come first (owner, 2026-12-25).
+
 - A new tab that never loses a keystroke, even while the page is busy.
 - Sleeping tabs that show their last picture at once.
 - Pre-waking a tab on hover or Ctrl+Tab.
+- WebKit: less memory and battery use, the reason for the project.
 - Tabs sleep because memory is short, not because a timer ran out.
