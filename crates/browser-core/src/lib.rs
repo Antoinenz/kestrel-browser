@@ -4,4 +4,5 @@
 pub mod history;
 pub mod omnibox;
 pub mod search;
+pub mod sleep;
 mod text;
