@@ -33,6 +33,8 @@ Use `WKWebsiteDataStore.fetchDataRecords` / `removeData` for per-profile data cl
 
 About 11 MB for a spare web view, no matter in which profile. All profiles share one network process. A new profile is as fast as an old one. Each has its own HTTP cache of at most about 75 MB.
 
+**When profiles can be deleted:** WebKit crashes if `WKWebsiteDataStore.remove(forIdentifier:)` is the first thing it is asked after a start, so make a web view before. It also leaves the data of extensions behind, in `~/Library/WebKit/<bundle id>/WebExtensions/<identifier>`. Delete that folder, too. (Seen 2026-12-26.)
+
 ## What "profiles that work how you want" should mean
 
 (Complaint about Safari: profiles do not work the way the user wants. To be refined; candidate behaviours below.)
