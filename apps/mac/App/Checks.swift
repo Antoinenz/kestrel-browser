@@ -154,7 +154,8 @@ final class Checks {
         let place = await number(first, "return Math.round(scrollY)")
         await session.finish()
         expect(session.storage.takeError() == nil, "everything is written")
-        window.window.orderOut(nil)
+        // AppKit does this when the app quits.
+        window.window.close()
         session = try! Session(folder: folder)
         expect(session.restore(), "the window comes back")
         let again = session.windows[0]

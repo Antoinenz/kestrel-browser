@@ -79,12 +79,15 @@ final class Session {
     }
     func closed(_ window: BrowserWindow) {
         windows.removeAll { $0 === window }
-        if window.profile.id != nil { storage.forgetWindow(id: window.id) }
+        // While quitting, AppKit closes the windows too.
+        if window.profile.id != nil, !isFinished { storage.forgetWindow(id: window.id) }
     }
 
     /// Writes everything down. The windows stay as they are, but their pages may be gone from them.
     func finish() async {
         for window in windows { await window.keepEverything() }
+        isFinished = true
         storage.flush()
     }
+    private var isFinished = false
 }
