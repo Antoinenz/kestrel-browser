@@ -136,6 +136,8 @@ import WebKit
 
     /// Each run opens one page in A and one in B and differs only in which of them has uBlock Origin Lite.
     static func checkUBOL() async {
+        let site = Site()
+        await site.start()
         for (title, profiles) in [("first time in both at once", "fresh-ab"), ("first time ever, in A only", "fresh-a"), ("first time in B, A done before", "b")] {
             print("\n\(title)")
             _ = await Relaunch.step("ubol", profiles)
@@ -166,7 +168,7 @@ import WebKit
                 waiting.append((name, page, start))
             }
         }
-        for (_, host) in hosts { await host.pages[0].navigate { $0.load(URLRequest(url: URL(string: "https://example.com")!)) } }
+        for (_, host) in hosts { await host.pages[0].load("/other") }
         while !waiting.isEmpty {
             for (i, (name, page, start)) in waiting.enumerated().reversed() {
                 if await advert(page) == "blocked" { print(String(format: "  %@: blocking after %.0f ms", name, now() - start)); waiting.remove(at: i) }

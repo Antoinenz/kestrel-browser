@@ -86,6 +86,11 @@ enum Profile {
     }
     func close() { web.stopLoading(); web.navigationDelegate = nil; web.removeFromSuperview() }
 
+    /// Not public. Without it WebKit reads the key from the login keychain, and macOS asks for the keychain password
+    /// after every rebuild, because an ad-hoc signature is a new one each time. The page hangs until that is answered.
+    @objc(_webCryptoMasterKeyForWebView:completionHandler:)
+    func masterKey(for view: WKWebView, done: @escaping (Data?) -> Void) { done(Keys.master(view.configuration.websiteDataStore)) }
+
     private func done() { waiter?.resume(); waiter = nil }
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { committed = now() }
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { done() }

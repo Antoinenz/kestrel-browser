@@ -115,7 +115,7 @@ final class Site: @unchecked Sendable {
             """.utf8))
         case "who": return (200, text + "Cache-Control: no-store\r\n", Data("site".utf8))
         default:
-            if let page = Pages.all[r.path] { return (200, html + "Cache-Control: no-store\r\n", Data(page.utf8)) }
+            if let page = Pages.all[r.path] { return (200, html + (r.path == "/other" ? "Cache-Control: no-store\r\n" : "Cache-Control: no-cache\r\nETag: \"v1\"\r\n"), Data(page.utf8)) }
             return (404, text, Data())
         }
     }
