@@ -285,6 +285,13 @@ final class Checks {
         expect((try? files.contentsOfDirectory(atPath: home.path)) == ["Browser.app"] && updater.ready == nil, "and nothing is left behind")
         let marks = (try? app.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties
         expect(marks == nil, "macOS will open it without a question")
+
+        let panels = Panels(), page = SettingsWindow(session: session, updater: updater)
+        panels.show("Settings") { page.window() }
+        page.show(.updates)
+        expect(panels.window("Settings")?.title == "Updates", "the settings have a page for updates")
+        await picture(panels.window("Settings")!, "11-updates")
+        panels.close("Settings")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
@@ -397,6 +404,13 @@ final class Checks {
         app.showHistory(nil)
         app.showBookmarks(nil)
         expect(["Settings", "History", "Bookmarks"].allSatisfy { app.panels.window($0)?.isVisible == true }, "settings, history and bookmarks open")
+        let settings = app.panels.window("Settings")!, top = settings.frame.maxY
+        for page in [SettingsWindow.Page.appearance, .search, .privacy, .extensions, .general] {
+            app.openSettings(page)
+            await until("the settings show \(page)") { settings.title.lowercased() == page.rawValue }
+            await picture(settings, "11-\(page)")
+        }
+        expect(settings.frame.maxY == top, "and the window keeps its place")
         for (n, name) in ["Settings", "History", "Bookmarks"].enumerated() { await picture(app.panels.window(name)!, "\(11 + n)-\(name.lowercased())") }
         for name in ["Settings", "History", "Bookmarks"] { app.panels.close(name) }
         expect(app.panels.window("Settings") == nil, "and are gone when closed")
@@ -504,9 +518,9 @@ final class Checks {
         _ = await ask(tab, "badge", "12")
         await until("with a badge") { button?.badge == "12" }
         let action = all.running[id]?.action(for: tab)
+        await picture(window, "21-extension")
         button?.performClick(nil)
         await until("a click opens its popup") { action?.popupPopover?.isShown == true }
-        await picture(window, "21-extension")
         if let popup = action?.popupPopover?.contentViewController?.view.window { await picture(popup, "22-popup") }
         _ = await ask(tab, "badge", "13")
         await until("the badge changes while it is open") { button?.badge == "13" }
@@ -548,9 +562,11 @@ final class Checks {
         let app = AppDelegate.shared!
         app.useForChecks(session)
         app.showExtensions(nil)
-        expect(app.panels.window("Extensions")?.isVisible == true, "the window with all extensions opens")
-        await picture(app.panels.window("Extensions")!, "24-extensions")
-        app.panels.close("Extensions")
+        let settings = app.panels.window("Settings")
+        expect(settings?.isVisible == true && settings?.title == "Extensions", "the settings open at the extensions")
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(settings!, "24-extensions")
+        app.panels.close("Settings")
 
         // Turning off
         all.turnOff(id)
@@ -580,13 +596,17 @@ final class Checks {
         window.go(to: site.appending(path: "article"))
         let tab = window.selected!
         await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+        // Some addresses get an empty stand-in instead of an error, so there are several here.
         let start = ContinuousClock.now
-        var blocked = false
-        while !blocked, ContinuousClock.now - start < .seconds(30) {
-            blocked = await js(tab, "try { await fetch('https://googleads.g.doubleclick.net/pagead/id', {mode: 'no-cors', cache: 'no-store'}); return 0 } catch { return 1 }") as? Int == 1
-            if !blocked { try? await Task.sleep(for: .milliseconds(250)) }
+        var open = ["https://googleads.g.doubleclick.net/pagead/id", "https://secure.adnxs.com/seg", "https://static.criteo.net/js/ld/ld.js", "https://sb.scorecardresearch.com/beacon.js"]
+        while open.count > 1, ContinuousClock.now - start < .seconds(30) {
+            for url in open where await js(tab, "try { await fetch('\(url)', {mode: 'no-cors', cache: 'no-store'}); return 0 } catch { return 1 }") as? Int == 1 {
+                print("       blocked after \(ContinuousClock.now - start):", url)
+                open.removeAll { $0 == url }
+            }
+            try? await Task.sleep(for: .milliseconds(250))
         }
-        expect(blocked, "ads are blocked after \(ContinuousClock.now - start)")
+        expect(open.count <= 1, "ads are blocked, not \(open)")
         for one in all.known {
             let action = all.running[one.id]?.action(for: tab)
             (window.button(for: one.id) as? ExtensionButton)?.performClick(nil)
@@ -609,9 +629,15 @@ final class Checks {
         let c = SCStreamConfiguration()
         (c.width, c.height) = (Int(window.frame.width * 2), Int(window.frame.height * 2))
         (c.showsCursor, c.ignoreShadowsSingleWindow) = (false, true)
-        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: c),
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return print("       empty picture of", name) }
-        try? png.write(to: URL(filePath: to).appending(path: name + ".png"))
+        do {
+            let image = try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: c)
+            try NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: to).appending(path: name + ".png"))
+        } catch {
+            // Not possible while a sheet or popup hangs on a window. Then without what WebKit draws.
+            guard let view = window.contentView?.superview, let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+            view.cacheDisplay(in: view.bounds, to: image)
+            try? image.representation(using: .png, properties: [:])?.write(to: URL(filePath: to).appending(path: name + ".png"))
+        }
     }
 }
 

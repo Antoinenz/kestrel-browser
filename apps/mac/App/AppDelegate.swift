@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             do {
                 try await updater?.look()
                 if let release = updater?.ready?.release { offer(release) } else {
-                    tell(String(localized: "You have the newest version"), Self.version)
+                    tell(String(localized: "You have the newest version"), String(localized: "Version \(Self.version)"))
                 }
             } catch { tell(String(localized: "Looking for updates did not work"), error.localizedDescription) }
         }
@@ -141,7 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     static let version: String = {
         let info = Bundle.main.infoDictionary ?? [:]
-        return String(localized: "Version \(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))")
+        return "\(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))"
     }()
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
@@ -178,12 +178,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: The other windows
 
-    @objc func showSettings(_ sender: Any?) {
-        panels.show("Settings", String(localized: "Settings"), size: NSSize(width: 520, height: 640), SettingsView(session: session, updater: updater))
-    }
-    @objc func showExtensions(_ sender: Any?) {
-        guard let extensions = (session.front?.profile.extensions ?? session.mainProfile.extensions) else { return }
-        panels.show("Extensions", String(localized: "Extensions"), size: NSSize(width: 520, height: 420), ExtensionsView(extensions: extensions))
+    @objc func showSettings(_ sender: Any?) { openSettings() }
+    @objc func showExtensions(_ sender: Any?) { openSettings(.extensions) }
+    func openSettings(_ page: SettingsWindow.Page? = nil) {
+        panels.show("Settings") { SettingsWindow(session: session, updater: updater).window() }
+        if let page { (panels.window("Settings")?.contentViewController as? SettingsWindow)?.show(page) }
     }
     @objc func showHistory(_ sender: Any?) { showLibrary(.history, String(localized: "History")) }
     @objc func showBookmarks(_ sender: Any?) { showLibrary(.bookmarks, String(localized: "Bookmarks")) }
