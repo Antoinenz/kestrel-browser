@@ -224,7 +224,7 @@ Tasks, checklist form:
 - [ ] Run filtering, login, autofill, passkey create/get on webauthn.io
 - [x] Harness for snapshot-on-deselect and `interactionState` restore with timings
 - [x] Harness to kill a web process and to simulate memory pressure
-- [ ] Two-profile isolation harness
+- [x] Two-profile isolation harness
 - [ ] Record results in `docs/spike-results.md`; update docs 02, 03, 05, 07
 
 ### Phase 1 - Daily-driver shell (1-3 months)
@@ -233,6 +233,7 @@ Tasks, checklist form:
 - [ ] Tab strip (deferred resize, drag, tear-off), omnibox with suggestions
 - [ ] Instant new tab; spare view per Spike 2 result
 - [ ] Snapshot/sleep/wake pipeline; termination handling; sleep policy
+- [ ] Keep typed text and place of the current tab for a crash (doc 03)
 - [ ] Profiles with switcher; persistence in the core; session restore
 - [ ] Downloads, find, print, fullscreen/PiP, permission/auth/cert UI, default browser
 - [ ] Shortcut map verified against Chrome's list

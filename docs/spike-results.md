@@ -188,8 +188,10 @@ At first GitHub and YouTube came back at the top, because they scroll there them
 | | WebKit alone | Kestrel |
 | --- | --- | --- |
 | Hidden tab | Stays dead until shown, then loads again | Asleep with its picture after 6 ms; live 60 to 70 ms after the click, with scroll and form text |
-| Current tab | Loads again, **typed text is lost** | Live again after 82 to 259 ms, with scroll and form text |
+| Current tab | Loads again, **typed text is lost** | Live again after 66 to 259 ms, **but as it was when it was last left**: what was typed or scrolled since is lost (3 of 3) |
 | Current tab, twice within 30 s | Not tried | A page that says so, and a button to load it again |
+
+WebKit only puts scroll and typed text into `interactionState` when a page leaves the window (also seen in Spike 5). To save the current tab from a crash, the app has to note its place and typed text itself every few seconds, in memory only and never for password fields. Not built yet.
 
 **A bug this found, also outside crashes:** a spare web view that was handed out while its own blank page was still loading could end up on that blank page. Right after a spare was made, up to 3 of 10 tabs woke blank, and 2 of 50 typed addresses failed. Now a spare is used only when it has finished: 100 of 100 right.
 

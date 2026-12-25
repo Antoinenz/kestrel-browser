@@ -70,7 +70,7 @@ Goal: for hover or shortcut switching, the live page is usually ready by the tim
 WebKit and macOS manage page processes themselves. When one dies, `webViewWebContentProcessDidTerminate(_:)` fires, and Kestrel handles it so that WebKit does not reload on its own schedule. All of this is [tested](spike-results.md):
 
 - **A hidden tab** becomes a sleeping tab with its picture. Scroll and form text come back, because `interactionState` can still be read after the process has died.
-- **The current tab** is loaded again at once, also with scroll and form text. WebKit alone loses the text here.
+- **The current tab** is loaded again at once, as it was when it was last left. Text typed since then is lost, because WebKit saves it only when a page leaves the window. To do: note the place and typed text ourselves every few seconds, in memory only, never for password fields.
 - **Twice within 30 seconds** while it is the current tab: a page that says so, with a button to load it again. Crashes of hidden tabs do not count.
 
 Throttling of non-visible web views (timers, rendering) is expected; keep inactive web views detached/hidden, not rendering.

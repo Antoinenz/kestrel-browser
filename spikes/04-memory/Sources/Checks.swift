@@ -122,6 +122,9 @@ import WebKit
         await wait(300)
         print("  shown: live after \(ms(live)); \(await js(tab, look) ?? "no answer")")
 
+        // Typed since the page was last shown, so WebKit has had no reason to save it.
+        _ = await js(tab, "document.getElementById('name').value = 'Blue kite'; scrollTo(0, 2000)")
+        await wait(1500)
         endProcess(of: tab)
         _ = await until(3) { !tab.isReady }
         let again = await until(9) { tab.isReady }
