@@ -12,22 +12,31 @@ struct Place: Codable {
     nonisolated static let find = """
     let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     while (e && !(e.scrollTop > 0 && e !== document.scrollingElement)) e = e.parentElement;
-    const path = [], inner = e?.scrollTop ?? 0;
-    for (; e?.parentElement; e = e.parentElement) path.unshift([...e.parentElement.children].indexOf(e));
-    const typed = (globalThis.typed ?? []).some(r => { const f = r.deref(); return f?.isConnected && (f.value ?? f.textContent ?? '').trim() });
+    const inner = e?.scrollTop ?? 0;
+    const pathOf = e => { const path = []; for (; e?.parentElement; e = e.parentElement) path.unshift([...e.parentElement.children].indexOf(e)); return path };
+    const fields = (globalThis.typed ?? []).map(r => r.deref()).filter(f => f?.isConnected && (f.value ?? f.textContent ?? '').trim());
+    const typed = fields.length > 0;
+    const secret = f => f.type === 'password' || /^(cc-|one-time|current-p|new-p)/.test(f.autocomplete ?? '');
+    const texts = fields.filter(f => !secret(f)).map(f => ({ path: pathOf(f), tag: f.tagName, text: (f.value ?? f.innerText).slice(0, 100000) }));
     const media = [...document.querySelectorAll('video,audio')].find(m => m.paused && !m.ended && m.currentTime > 5 && isFinite(m.duration));
-    return { x: scrollX, y: scrollY, inner, path, typed, media: media?.currentTime ?? 0 };
+    return { x: scrollX, y: scrollY, inner, path: pathOf(e), typed, texts, media: media?.currentTime ?? 0 };
     """
-    /// Runs in every page and remembers which fields the user typed in. A frame inside the page only reports that it happened.
-    nonisolated static let watchTyping = """
-    const seen = new WeakSet();
+    /// Runs in every page and remembers which fields the user typed in. A frame inside the page only reports that it
+    /// happened (0). The page itself reports typing and scrolling (1), so there is a recent `Place` if it crashes.
+    nonisolated static let watch = """
+    const seen = new WeakSet(), tell = n => webkit.messageHandlers.touched.postMessage(n);
     globalThis.typed = [];
+    let timer = 0;
+    const changed = () => timer ||= setTimeout(() => { timer = 0; tell(1) }, 1000);
     addEventListener('input', e => {
-      const field = e.composedPath()[0];
-      if (!e.isTrusted || seen.has(field)) return;
+      if (!e.isTrusted) return;
+      const field = e.composedPath()[0], isNew = !seen.has(field);
       seen.add(field);
-      if (window === top) typed.push(new WeakRef(field)); else webkit.messageHandlers.typed.postMessage(0);
+      if (window !== top) { if (isNew) tell(0); return }
+      if (isNew) typed.push(new WeakRef(field));
+      changed();
     }, true);
+    if (window === top) addEventListener('scrollend', changed, true);
     """
     nonisolated private static let tools = """
     const frame = () => new Promise(r => requestAnimationFrame(r));
@@ -60,6 +69,17 @@ struct Place: Codable {
       await frame();
     }
     await frame(); await frame();
+    """
+    /// Puts back what was typed when a page crashed. WebKit only knows the text from when the page was last left.
+    nonisolated static let retype = """
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    while (document.readyState !== 'complete') await frame();
+    for (const { path, tag, text } of texts) {
+      const field = path.reduce((e, i) => e?.children[i], document.documentElement);
+      if (field?.tagName !== tag || (field.value ?? field.innerText) === text) continue;
+      if ('value' in field) field.value = text; else if (field.isContentEditable) field.innerText = text; else continue;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
     """
     var arguments: [String: Any] { ["x": x, "y": y, "inner": inner, "path": path, "media": media] }
 }

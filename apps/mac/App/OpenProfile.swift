@@ -81,8 +81,8 @@ final class OpenProfile {
         // Like Safari. It also keeps a tab silent that wakes because the pointer rests on it.
         c.mediaTypesRequiringUserActionForPlayback = .audio
         c.applicationNameForUserAgent = Self.safari
-        c.userContentController.addUserScript(WKUserScript(source: Place.watchTyping, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-        c.userContentController.add(TypingWatcher(), contentWorld: .defaultClient, name: "typed")
+        c.userContentController.addUserScript(WKUserScript(source: Place.watch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        c.userContentController.add(PageWatcher(), contentWorld: .defaultClient, name: "touched")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
         view.isInspectable = true
         view.allowsBackForwardNavigationGestures = true
@@ -100,9 +100,10 @@ final class OpenProfile {
     func masterKey() async -> Data? { await pageKey.value }
 }
 
-/// Hears from frames inside a page that something was typed there.
-private final class TypingWatcher: NSObject, WKScriptMessageHandler {
+/// Hears from pages that something was typed or scrolled there.
+private final class PageWatcher: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        (message.webView?.navigationDelegate as? Tab)?.typedInFrame = true
+        guard let tab = message.webView?.navigationDelegate as? Tab else { return }
+        if message.body as? Int == 0 { tab.typedInFrame = true } else { tab.touched() }
     }
 }

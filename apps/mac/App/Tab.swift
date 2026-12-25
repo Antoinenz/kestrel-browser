@@ -27,6 +27,9 @@ final class Tab: NSObject {
     /// Asked when the user leaves the tab, so that putting it to sleep later does not have to wake its process.
     private var place: Place?
     private var hasTyped = false
+    /// What was typed lately, in case the page crashes. Only in memory, and never from password fields.
+    private var texts: [Any] = []
+    private var lost: [Any] = []
     var typedInFrame = false
     private var isDocument = false
     var nextIsDocument = false
@@ -96,7 +99,7 @@ final class Tab: NSObject {
     func load(_ request: URLRequest) {
         guard let url = request.url, let owner else { return }
         if webView == nil { attach(owner.webView()) }
-        (saved, trouble, picture, place) = (nil, nil, nil, nil)
+        (saved, trouble, picture, place, lost) = (nil, nil, nil, nil, [])
         isOnDisk = false
         isReady = true
         if url.isFileURL { webView!.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) } else { webView!.load(request) }
@@ -148,7 +151,11 @@ final class Tab: NSObject {
         place = Place(x: at["x"] as? Double ?? 0, y: at["y"] as? Double ?? 0, inner: at["inner"] as? Double ?? 0,
                       media: at["media"] as? Double ?? 0, path: at["path"] as? [Int] ?? [])
         hasTyped = at["typed"] as? Bool ?? false
+        texts = at["texts"] as? [Any] ?? []
     }
+
+    /// Something was typed or scrolled in the page. It says so at most once a second.
+    func touched() { if self === owner?.selected { Task { await note() } } }
 
     /// What would bring the page back now. WebKit adds the scroll position and typed text when a page leaves the window.
     private var page: SavedPage? {
@@ -280,7 +287,13 @@ final class Tab: NSObject {
             trouble = nil
             owner?.tabTurned(self)
         }
+        texts = []
         if let saved { revealWhenPainted(view, saved.place) }
+        if !lost.isEmpty {
+            let lost = lost
+            self.lost = []
+            Task { _ = try? await view.callAsyncJavaScript(Place.retype, arguments: ["texts": lost], contentWorld: .defaultClient) }
+        }
     }
 
     func failed(_ error: any Error, at url: URL?) {
@@ -300,6 +313,7 @@ final class Tab: NSObject {
     /// WebKit would load a visible page again by itself, but not a hidden one, which then comes back blank.
     /// Handling it here gives both the same treatment.
     func died() {
+        lost = texts
         if saved == nil { sleep() } else { drop() }
         guard self === owner?.selected else { return }
         let now = CACurrentMediaTime()
