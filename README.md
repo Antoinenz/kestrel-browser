@@ -19,11 +19,13 @@ Kestrel is new and changes quickly. The name may change too.
 - The address field searches DuckDuckGo, knows your history, and understands !bangs, on your Mac and without a detour.
 - Windows and tabs come back after quitting. Private windows leave nothing behind.
 - Pinned tabs, find in page, zoom, downloads.
+- Extensions made for Safari, such as Proton Pass and uBlock Origin Lite.
+- Bookmarks, and a history you can search and delete.
 - It updates itself.
 
 The interface follows [Helium](https://helium.computer), which gets a lot right. The engine is WebKit, the one in Safari. The logic is written in Rust, with a thin layer of Swift and AppKit on top.
 
-Still to come: extensions (Proton Pass and uBlock Origin Lite already work in a test app), profiles, bookmarks, settings and vertical tabs.
+Still to come: profiles, importing from other browsers, and vertical tabs.
 
 ## Install
 

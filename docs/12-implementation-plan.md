@@ -241,9 +241,10 @@ Tasks, checklist form:
 Exit: usable as the author's daily browser for a week without a blank wake.
 
 ### Phase 2 - Extensions and polish (1-2 months)
-- [ ] Port DDG WebExtensions host; popup UI; permission prompts
-- [ ] Proton Pass (native messages) and uBOL working; fallback rules only if needed
-- [ ] Bookmarks, history UI, settings, import
+- [x] Extensions: popups, buttons, permission prompts (written from scratch, not ported)
+- [x] Proton Pass (native messages) and uBOL working
+- [x] Bookmarks, history, settings
+- [ ] Import from other browsers
 - [ ] Polish pass: alignment, dark mode, VoiceOver, 1x/2x screenshot tests
 - [x] Release pipeline and automatic updates ([14](14-releases.md)); notarisation only if a paid membership is added
 

@@ -9,6 +9,7 @@
   - Rust is chosen for reuse on other platforms, not for page speed: WebKit does the loading and rendering whichever language calls it.
   - Not all Rust: `objc2-web-kit` does cover `WKWebExtension`, but its last release was October 2025, and DuckDuckGo's Swift extension host could not be reused.
 - **UI framework:** **AppKit** for the window, tab strip, omnibox, and all focus-critical UI. SwiftUI is acceptable for settings and non-latency-critical panels, hosted via `NSHostingView`.
+  - **Settings** look like the classic Mac preferences (owner, 2026-12-26): an AppKit window with a row of icons, one short page for each, labels on the left. On Windows and Linux one panel written in Rust can serve both. Before that, the list of settings with its defaults moves into the core, so each platform only draws it.
   - Why not SwiftUI for the shell: precise control over first-responder/focus, zero-animation guarantees, drag/reorder/tear-off behaviour, and layout determinism are all easier in AppKit. SwiftUI text/baseline quirks are also exactly the class of bug seen in Orion.
 - **Engine:** `WKWebView` (WebKit). Same engine and out-of-process model as Safari.
 - **Minimum OS:** macOS 15.4 (needed for `WKWebExtension`; macOS 14 is the floor for `WKWebsiteDataStore(forIdentifier:)`). uBOL's Safari manifest may need higher (to test). See [12](12-implementation-plan.md).

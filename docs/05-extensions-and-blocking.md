@@ -39,6 +39,31 @@ Fallbacks if it does not work: web vault in a pinned tab (poor); Apple Passwords
 
 ## Extension architecture notes
 
-- Extensions are **per profile** (each profile has its own controller and storage) or global (DuckDuckGo is app-wide); decide in Spike 5. Per-profile is cleaner but untested.
-- Keep `ExtensionHost` isolated behind a protocol so the browser works with no extensions loaded.
-- Extension loading must not slow down startup or new-tab latency (doc 02). Load asynchronously after first window shows.
+Built since 2026-12-26, in `apps/mac/App/Extensions.swift`. It was small enough to write from scratch, so nothing was ported from DuckDuckGo.
+
+- Extensions are **per profile**: each has its own controller and storage. Private windows have none.
+- Extensions made for Safari are found in the installed apps. Others can be added from a folder or ZIP. Nothing runs before the user has seen what it may do and turned it on. Later requests for more are asked too.
+- The first page waits for extensions, but never longer than a second. Rules that are still being prepared start to work later: about 8 seconds after uBlock Origin Lite is turned on for the first time.
+- Toolbar buttons are changed in place, because a popup closes when its button is replaced.
+
+Still open: uBOL prepares its rules again on every start ([Spike 5](spike-results.md)), and native messages are answered for Proton Pass only.
+
+## Chrome extensions (later)
+
+The owner asked on 2026-12-26 whether Chrome's extensions could run here. **Many can, not all.** The format is the same as Safari's, and `chrome.*` exists in WebKit. Orion, another WebKit browser, does it. Adding one from its folder or ZIP already works for those that use only what WebKit has.
+
+Measured on macOS 27 with an extension that asks for everything:
+
+| | |
+| --- | --- |
+| WebKit has | action, alarms, commands, contextMenus, cookies, declarativeNetRequest, i18n, permissions, runtime, scripting, storage, tabs, webNavigation, webRequest (only looking, not blocking), windows |
+| Missing, could be added by us | bookmarks, browsingData, downloads, history, identity, idle, management, notifications, offscreen, omnibox, search, sessions, sidePanel, system, tabGroups, topSites, tts, userScripts |
+| Missing, and hard or impossible | debugger, blocking webRequest (so no full uBlock Origin), proxy, tabCapture, pageCapture, privacy, gcm, declarativeContent, fontSettings, power |
+
+What it would take:
+
+1. **Getting them.** Chrome's `.crx` files are signed ZIPs. Check the signature, unpack, and look for new versions ourselves. Whether Google's terms allow another browser to download from its store has to be read first.
+2. **Filling the gaps.** Put a small script in front of the extension's own that adds the missing parts of `chrome.*` and passes them on to the app. Start with what popular extensions need most: offscreen, notifications, sidePanel, downloads.
+3. **Saying so beforehand.** Read what an extension asks for and tell the user before installing if it can't work.
+
+A first try could be ten popular extensions, to see how many run as they are.

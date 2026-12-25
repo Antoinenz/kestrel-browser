@@ -52,7 +52,7 @@ Must have:
 | Split view | Wanted, but other things matter more to the owner; tear-off + OS window snapping covers it meanwhile. Keep the layout model open to N panes | Milestone 3 is done, or it turns out to be easy |
 | Built-in password manager | Proton Pass covers it | Extension route fails |
 | Sync across devices | Large scope | Single-machine use proves limiting; CloudKit possible |
-| Chrome Web Store compatibility | Out of scope | Never, probably |
+| Extensions from the Chrome Web Store | Possible for many, but a lot of work ([05](05-extensions-and-blocking.md#chrome-extensions-later)) | Profiles and vertical tabs are done |
 | Mac App Store distribution | Sandbox limits native-messaging hosts and default-browser registration; private SPI is a review risk; GPL friction. Ship from GitHub first ([14](14-releases.md)) | Direct distribution proves limiting (DuckDuckGo ships an MAS build, so it is possible) |
 | Web Push | Does not work in WKWebView apps (Apple DTS). Optional bridge: Notification API to `UNUserNotificationCenter` for open tabs only | Apple adds support |
 | Apple Pay on the web | Reported unsupported in macOS WKWebView (open WebKit bug 282078) | Bug is fixed |

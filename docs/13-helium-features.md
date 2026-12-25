@@ -17,7 +17,7 @@
 | **Frameless mode**: the interface hides and slides in at the edges; toolbar or sidebar can be pinned | Same. Must never delay focusing the address bar | 3 |
 | Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes ([measured](#measured-from-the-pictures)) | 1 |
 | Centred address bar, short address (site name only), load progress bar, each optional | Same | 2 |
-| Choose which buttons the toolbar shows | Same | 2 |
+| Choose which buttons the toolbar shows | Done: star, extensions, profile, and each extension by itself | 2 |
 | Empty new tab page | Already so: native and empty ([02](02-instant-new-tab.md)) | 1 |
 | Colour themes | Follow the system first | 3 |
 
@@ -39,7 +39,7 @@
 | Helium | Kestrel | When |
 | --- | --- | --- |
 | 13,000+ `!bangs` resolved on the device, so `!w kestrel` goes straight to Wikipedia | Same, in the Rust core (`bangs.rs`), tried in the spike's address bar: 13,629 triggers from [Kagi's open list](https://github.com/kagisearch/bangs) (MIT), refreshed by hand with `scripts/refresh-bangs.sh`. A bang we do not know goes to DuckDuckGo, which knows its own | 1 |
-| Few, clean suggestions; history, bookmarks and search suggestions can each be turned off | Same | 1 |
+| Few, clean suggestions; history, bookmarks and search suggestions can each be turned off | Done, with history and bookmarks as one choice | 1 |
 | Search suggestions off in private windows | Same | 1 |
 
 ## Privacy
@@ -59,7 +59,7 @@
 | Helium | Kestrel | When |
 | --- | --- | --- |
 | Custom keyboard shortcuts | Same. The new tab shortcut is a setting from the start | 2 |
-| All Chrome extensions | Not possible on WebKit. Proton Pass and uBlock Origin Lite work ([Spike 1](spike-results.md)) | n/a |
+| All Chrome extensions | Those made for Safari, done 2026-12-26. Many of Chrome's could work too, not all ([05](05-extensions-and-blocking.md#chrome-extensions-later)) | 2, Chrome's later |
 | Import from other browsers, with a first-launch setup | Bookmarks and history from Safari, Chrome and Helium | 2 |
 | No password manager | Same: Proton Pass | n/a |
 | Automatic updates (Sparkle) | Done, with a small updater of our own ([14](14-releases.md)) | 1 |
