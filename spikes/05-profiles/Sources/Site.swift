@@ -133,7 +133,23 @@ enum Pages {
     static func blocks(_ n: Int) -> String {
         (0..<n).map { "<h2>Part \($0)</h2><p>\(String(repeating: "Some words about part \($0). ", count: 25))</p>" }.joined()
     }
+    static func app(_ caching: String) -> String {
+        """
+        <title>App</title><div id=root></div><script>
+        // Like most web apps: starts empty, asks for its content and builds the page itself.
+        window.runs = 1; localStorage.visits = +(localStorage.visits ?? 0) + 1; root.innerHTML = '';
+        fetch('/data/\(caching)/app').then(r => r.text()).then(n => { root.innerHTML = `<h1>Answer ${n}</h1>` + '<p>Some words from the app. </p>'.repeat(100) }, e => { root.textContent = 'could not load' })
+        </script>
+        """
+    }
     static let all: [String: String] = [
         "/other": "<title>Other</title>Another page",
+        "/article": """
+        <title>Article</title><link rel=stylesheet href=/style/fresh/article><script>window.runs = 1; localStorage.visits = +(localStorage.visits ?? 0) + 1</script>
+        <input id=name>\((0..<10).map { "<img src=/image/fresh/article-\($0)>" }.joined())\(blocks(60))
+        """,
+        "/app-fresh": app("fresh"),
+        "/app-no-store": app("no-store"),
+        "/drawn": "<title>Drawn</title><script>window.runs = 1</script><canvas id=c width=200 height=100></canvas>\(blocks(10))",
     ]
 }

@@ -41,6 +41,7 @@ import WebKit
         "--check-cost": Lifecycle.checkCost,
         "--check-cache": Cache.check,
         "--check-cache-limit": Cache.checkLimit,
+        "--check-archive": Archive.check,
         "--clean": Cleaning.clean,
     ]
     /// Run in a process of their own by the checks above.
@@ -49,6 +50,7 @@ import WebKit
         "remove-first": Lifecycle.removeFirst, "list-first": Lifecycle.listFirst, "touch-first": Lifecycle.touchFirst, "teardown": Lifecycle.teardown, "release": Lifecycle.release,
         "first-view": Lifecycle.firstView, "views": Lifecycle.views, "spares": Lifecycle.spares,
         "cache-write": Cache.write, "cache-read": Cache.read, "cache-worker": Cache.worker, "fill": Cache.fill, "still-there": Cache.stillThere,
+        "archive-write": Archive.write, "archive-read": Archive.read,
     ]
 }
 
