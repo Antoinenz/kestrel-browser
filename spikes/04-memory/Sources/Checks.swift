@@ -255,9 +255,12 @@ import WebKit
             let answer = now() - start
             await wait(900)
             let frames = recorder.take().filter { $0.time * 1000 >= start }
-            let blank = frames.filter { Picture.variation($0.look) < 3 }.count
+            // The empty tab from before is on the screen until the first new frame, and is blank itself.
+            let new = frames.drop { Picture.variation($0.look) < 3 }
+            let blank = new.filter { Picture.variation($0.look) < 3 }.count
+            let first = new.first.map { $0.time * 1000 - start }
             print("\(tab.url?.host() ?? "?"): process \(died ? "gone" : "kept"), picture packed \(packed), sent in \(ms(browser.pictureCost)), live after \(ms(ready)), "
-                + "page answers after \(ms(answer)), script value \(mark ?? "none"), \(frames.count) frames, \(blank) blank")
+                + "page answers after \(ms(answer)), script value \(mark ?? "none"), something to see after \(ms(first)), \(new.count) frames, \(blank) blank")
             await leave()
         }
         await recorder.stop()

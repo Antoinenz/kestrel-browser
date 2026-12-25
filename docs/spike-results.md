@@ -178,3 +178,63 @@ At first GitHub and YouTube came back at the top, because they scroll there them
 
 - Holding the old place was added after that filming. Filmed again since: 64 switches, 0 blank and 0 wrong frames.
 - Sites that need a login, and pages with something half typed that WebKit does not restore.
+
+## Spike 4: short memory and crashed pages (2026-12-25): passes
+
+**Method:** [`spikes/04-memory`](../spikes/04-memory/), the app from Spike 3 with a `Sleeper` that follows macOS's memory warnings. The core chooses the tab. The shortage was simulated; the real state of the Mac was only logged.
+
+### When a page's process dies
+
+| | WebKit alone | Kestrel |
+| --- | --- | --- |
+| Hidden tab | Stays dead until shown, then loads again | Asleep with its picture after 6 ms; live 60 to 70 ms after the click, with scroll and form text |
+| Current tab | Loads again, **typed text is lost** | Live again after 82 to 259 ms, with scroll and form text |
+| Current tab, twice within 30 s | Not tried | A page that says so, and a button to load it again |
+
+**A bug this found, also outside crashes:** a spare web view that was handed out while its own blank page was still loading could end up on that blank page. Right after a spare was made, up to 3 of 10 tabs woke blank, and 2 of 50 typed addresses failed. Now a spare is used only when it has finished: 100 of 100 right.
+
+### Which tabs may sleep
+
+| Page | Protected? |
+| --- | --- |
+| Text typed in a field, an editable box or a frame | Yes, until the form is sent |
+| Text that the page filled in itself | No |
+| Playing sound | Yes |
+| Paused sound, silent video, sound that was not allowed to start | No |
+| PDF, page still loading | Yes |
+
+- WebKit's public `requestMediaPlaybackState` says "playing" for paused sound and for silent video. The private `_isPlayingAudio` is right in every case.
+- A recording paused at 12 s came back at 12.0 s, still paused.
+- Not tested: camera and microphone, full screen, picture in picture. They need a person.
+
+### Which tab first, and when
+
+With four tabs at "critical": the large one (43 MB, left 20 minutes ago), then the small old one (12 MB, 25 minutes), then the recent one (68 MB, 1 minute), 11 ms in all. The tab with typed text stayed awake, although it was the oldest. At "normal" and at "warning" nothing slept, because the tabs used little memory.
+
+**"Warning" means little on an 8 GB Mac.** In LOGMINUTES minutes of ordinary use with builds running, macOS reported "warning" LOGWARN of the time and "critical" never. **Decision:** at "warning" only tabs older than 10 minutes sleep, and only when all tabs together use more than a quarter of the memory. At "critical" every unprotected tab older than 30 s does.
+
+BACKGROUND
+
+## Spike 6: when has a page painted? (2026-12-25): answered by Spike 3
+
+**Decision:** two `requestAnimationFrame` calls once the page is back at its place, then a comparison with the picture, at the latest when the loaded page has stopped changing for half a second. No blank or wrong frames in 160 filmed switches. WebKit's private paint signals are not needed.
+
+## Spike 7: platform checks (2026-12-25): the automatic part
+
+**Method:** [`spikes/07-platform`](../spikes/07-platform/) asks a page on `example.com` what the WebKit in our own app offers. macOS 27.0.1, MacBook Air M1, free account.
+
+| | In our app |
+| --- | --- |
+| Protected video (FairPlay) | **Available.** The docs feared it was not. Real services are still to be tried |
+| Widevine | No, as in Safari |
+| Apple Pay | No |
+| Passkeys through macOS | No, needs the paid account. Proton Pass brings its own |
+| Notifications / push | The page can ask, but the app has to show them itself / push does not exist |
+| Full screen, picture in picture, camera, microphone, screen sharing, WebRTC | Offered. Full screen has to be switched on by the app |
+| WebGPU, WebGL 2, WebCodecs, service workers, view transitions | Yes |
+| File pickers (`showOpenFilePicker`) | No, ordinary file fields only |
+| H.264, HEVC, VP9 | In hardware |
+| AV1 | No, the M1 has no decoder |
+| Opus, Dolby Atmos (E-AC-3) | In software |
+
+**Still open, needs a person and accounts:** Netflix, Disney+, Max, Spotify and Apple Music; signing in with a passkey through Proton Pass; password AutoFill.
