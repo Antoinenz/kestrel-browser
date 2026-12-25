@@ -2,15 +2,46 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
-/// The last look of a page. A full bitmap is about 14 MB, so most tabs should only keep the packed copy.
+/// The last look of a page.
 @MainActor final class Picture {
-    /// Memory the screen can use as it is. An ordinary image is converted at the moment it is first shown,
-    /// which takes one to three frames.
-    let surface: IOSurface
+    /// Memory the screen can use as it is, about 14 MB. An ordinary image is converted at the moment it is first
+    /// shown, which takes one to three frames.
+    private var surface: IOSurface?
+    /// About 0.5 MB, kept instead of the surface for tabs that were not used lately.
+    private var packed: Data?
     private let thumb: [UInt8]
     private(set) var lastDifference = 255.0
 
     private init(_ surface: IOSurface, _ thumb: [UInt8]) { (self.surface, self.thumb) = (surface, thumb) }
+
+    var isPacked: Bool { surface == nil }
+    var bytes: Int { surface?.allocationSize ?? packed?.count ?? 0 }
+
+    /// Ready to show. Unpacks on the spot if nobody did it before.
+    var contents: IOSurface? {
+        if surface == nil { surface = packed.flatMap(Self.unpack).flatMap(Self.surface) }
+        return surface
+    }
+
+    func pack() async {
+        guard let from = surface else { return }
+        let data: Data?
+        if let packed { data = packed } else { data = await Task.detached { Self.image(from).flatMap { Self.pack($0, as: .jpeg, quality: 0.8) } }.value }
+        if let data { (packed, surface) = (data, nil) }
+    }
+    func unpack() async {
+        guard surface == nil, let packed else { return }
+        let made = await Task.detached { Self.unpack(packed).flatMap(Self.surface) }.value
+        surface = surface ?? made
+    }
+
+    nonisolated private static func image(_ s: IOSurface) -> CGImage? {
+        s.lock(options: .readOnly, seed: nil)
+        defer { s.unlock(options: .readOnly, seed: nil) }
+        let space = IOSurfaceCopyValue(s, kIOSurfaceColorSpace).flatMap { CGColorSpace(propertyListPlist: $0) } ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        return CGContext(data: s.baseAddress, width: s.width, height: s.height, bitsPerComponent: 8, bytesPerRow: s.bytesPerRow, space: space,
+                         bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)?.makeImage()
+    }
 
     static func prepare(_ image: CGImage) async -> Picture? {
         let parts = await Task.detached { Self.surface(image).map { ($0, Self.thumb(image)) } }.value
@@ -143,7 +174,7 @@ import WebKit
         if let page { place(page, .above) }
         if let picture {
             cover.layer?.contentsScale = window?.backingScaleFactor ?? 2
-            if shown !== picture { cover.layer?.contents = picture.surface }
+            if shown !== picture { cover.layer?.contents = picture.contents }
             shown = picture
             place(cover, .above)
         } else { uncover() }

@@ -17,6 +17,18 @@ struct Stats: CustomStringConvertible {
         browser.configure = { $0.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
     }
 
+    func run(_ name: String) async {
+        switch name {
+        case "--check-state": await state()
+        case "--check-wake": await wake()
+        case "--check-newtab": await newTab()
+        case "--check-keys": await keys()
+        case "--check-sites": await sites()
+        case "--check-look": await look()
+        default: print("unknown check")
+        }
+    }
+
     func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
     func now() -> Double { CACurrentMediaTime() * 1000 }
     func js(_ tab: Tab, _ script: String) async -> Any? { try? await tab.webView?.callAsyncJavaScript(script, contentWorld: .page) }

@@ -13,10 +13,12 @@ import WebKit
     private lazy var bar = Toolbar(browser: self, field: omnibox.field)
     let area = PageArea()
     private let newTabPage = NewTabPage()
+    private lazy var brokenPage = BrokenPage { [weak self] in self?.reloadPage(nil) }
     let dataStore: WKWebsiteDataStore
     /// A web view with a blank page loaded, so its process is already running.
     private var spare: WKWebView?
     var keepsSpare = true
+    var startsSilent = true
     /// How long the last switch took to hand its picture to the screen, in milliseconds.
     private(set) var pictureCost = 0.0
     var mark: ((String) -> Void)?
@@ -47,7 +49,11 @@ import WebKit
     func makeWebView() -> WKWebView {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = dataStore
+        // Like Safari. It also keeps a tab silent that wakes because the pointer rests on it.
+        c.mediaTypesRequiringUserActionForPlayback = startsSilent ? .audio : []
         c.applicationNameForUserAgent = "Version/27.0 Safari/605.1.15"
+        c.userContentController.addUserScript(WKUserScript(source: Place.watchTyping, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        c.userContentController.add(TypingWatcher(browser: self), contentWorld: .defaultClient, name: "typed")
         let view = WKWebView(frame: area.bounds, configuration: c)
         view.isInspectable = true
         view.allowsBackForwardNavigationGestures = true
@@ -110,8 +116,9 @@ import WebKit
 
     private func showSelected() {
         guard let selected else { return }
-        area.show(selected.webView ?? newTabPage, cover: selected.webView == nil ? nil : selected.picture)
-        if selected.webView != nil { newTabPage.removeFromSuperview() }
+        area.show(selected.webView ?? (selected.isBroken ? brokenPage : newTabPage), cover: selected.webView == nil ? nil : selected.picture)
+        if selected.webView != nil || selected.isBroken { newTabPage.removeFromSuperview() }
+        if !selected.isBroken { brokenPage.removeFromSuperview() }
         if selected.isReady { uncoverWhenPainted(selected) }
         mark?("2 page area")
         omnibox.field.address = selected.url?.absoluteString ?? ""
@@ -132,15 +139,37 @@ import WebKit
     /// The old page stays underneath until its picture is taken.
     private func leave(_ tab: Tab) {
         guard let view = tab.webView, tabs.contains(tab) else { return }
-        Task {
+        leaving[tab.id] = Task {
+            defer { leaving[tab.id] = nil; packOldPictures() }
+            await tab.note()
             if tab.isReady, let image = await Picture.take(of: view), let picture = await Picture.prepare(image) { tab.picture = picture }
             if tab !== selected { view.removeFromSuperview() }
         }
     }
 
+    private var leaving: [UInt64: Task<Void, Never>] = [:]
+
+    /// The last three tabs keep a picture that can be shown at once.
+    private func packOldPictures() {
+        for tab in tabs.sorted(by: { $0.lastSeen > $1.lastSeen }).dropFirst(3) where tab !== selected {
+            if let picture = tab.picture, !picture.isPacked { Task { await picture.pack() } }
+        }
+    }
+
+    /// The process of the page in front died. Loads it once more, or says so if that has just been tried.
+    func selectedPageDied(_ tab: Tab) {
+        tab.picture = nil
+        tab.wake()
+        showSelected()
+        strip.reload()
+    }
+
+    func dropSpare() { spare = nil }
+
     /// The pointer rests on this tab, so a switch is likely. Wakes it behind the current page.
     func prepare(_ tab: Tab) {
-        guard tab.isAsleep, tab !== selected else { return }
+        if let picture = tab.picture { Task { await picture.unpack() } }
+        guard tab.isAsleep, !tab.isBroken, tab !== selected else { return }
         for other in tabs where other !== tab && other !== selected && !other.isReady { other.cancelWake() }
         tab.wake()
         area.hideBehind(tab.webView!)
@@ -152,14 +181,16 @@ import WebKit
         strip.reload()
     }
 
-    func sleep(_ list: [Tab]) {
-        Task {
-            for tab in list where tab.webView != nil {
-                if tab === selected, let next = tabs.first(where: { $0 !== tab }) { select(next) }
-                guard tab !== selected else { continue }
-                if tab.picture == nil, let image = await Picture.take(of: tab.webView!) { tab.picture = await Picture.prepare(image) }
-                await tab.sleep()
-            }
+    func sleep(_ list: [Tab]) { Task { await sleep(list) } }
+
+    func sleep(_ list: [Tab]) async {
+        for tab in list where tab.webView != nil {
+            if tab === selected, let next = tabs.first(where: { $0 !== tab }) { select(next) }
+            guard tab !== selected else { continue }
+            await leaving[tab.id]?.value
+            guard tab.webView != nil, tab !== selected else { continue }
+            if tab.picture == nil, let image = await Picture.take(of: tab.webView!) { tab.picture = await Picture.prepare(image) }
+            tab.sleep()
         }
     }
 
@@ -191,7 +222,10 @@ import WebKit
     @objc func closeTab(_ sender: Any?) { if let selected { close(selected) } }
     @objc func reopenTab(_ sender: Any?) { if let url = closed.popLast() { newTab(nil); go(to: url) } }
     @objc func openLocation(_ sender: Any?) { window.makeFirstResponder(omnibox.field) }
-    @objc func reloadPage(_ sender: Any?) { selected?.webView?.reload() }
+    @objc func reloadPage(_ sender: Any?) {
+        guard let selected else { return }
+        if selected.isBroken { selected.retry(); showSelected(); strip.reload() } else { selected.webView?.reload() }
+    }
     @objc func goBack(_ sender: Any?) { selected?.webView?.goBack() }
     @objc func goForward(_ sender: Any?) { selected?.webView?.goForward() }
     @objc func nextTab(_ sender: Any?) { step(1) }
@@ -271,6 +305,36 @@ import WebKit
         let h = field.intrinsicContentSize.height
         field.frame = NSRect(x: 10, y: ((Look.row - h) / 2).rounded(), width: box.bounds.width - 20, height: h)
     }
+}
+
+@MainActor final class TypingWatcher: NSObject, WKScriptMessageHandler {
+    private weak var browser: BrowserWindow?
+    init(browser: BrowserWindow) { self.browser = browser }
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        browser?.tabs.first { $0.webView === message.webView }?.typedInFrame = true
+    }
+}
+
+@MainActor final class BrokenPage: NSView {
+    private let retry: () -> Void
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = Look.window.cgColor }
+    init(retry: @escaping () -> Void) {
+        self.retry = retry
+        super.init(frame: .zero)
+        wantsLayer = true
+        let title = NSTextField(labelWithString: "This page stopped working")
+        title.font = .systemFont(ofSize: 17, weight: .semibold)
+        let button = NSButton(title: "Load It Again", target: self, action: #selector(again))
+        let stack = NSStackView(views: [title, button])
+        stack.orientation = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor)])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func again() { retry() }
 }
 
 @MainActor final class NewTabPage: NSView {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Network
 
@@ -27,16 +28,49 @@ final class PageServer {
         const paint=(e,r,g,b)=>{const x=e.gl??=e.getContext('webgl');x.clearColor(r,g,b,1);x.clear(x.COLOR_BUFFER_BIT)};paint(b,1,.2,0);
         (function move(t){paint(m,0,.6+.05*Math.sin(t/300),.3);requestAnimationFrame(move)})(0)</script>
         """,
+        "/typing": "<title>Typing</title>\(colours)<input id=field><div id=box contenteditable style='border:1px solid;min-height:60px'></div><iframe id=frame src=/field></iframe>",
+        "/field": "<input id=field>",
+        "/sound": "<title>Sound</title><audio id=sound loop src=/silence.wav></audio>",
+        "/loud": "<title>Loud</title><audio id=sound autoplay loop src=/silence.wav></audio>",
+        "/endless": "<title>Endless</title><p>Loading<img src=/never>",
         "/other": "<title>Other</title><style>body{margin:0;background:#0a7a4a;color:#fff;font:40px system-ui;padding:40px}</style>Another page",
     ]
+
+    /// Twenty seconds of silence.
+    static let wav: Data = {
+        var d = Data("RIFF".utf8)
+        func put<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        put(UInt32(36 + 320_000)); d += Data("WAVEfmt ".utf8)
+        put(UInt32(16)); put(UInt16(1)); put(UInt16(1)); put(UInt32(8000)); put(UInt32(16000)); put(UInt16(2)); put(UInt16(16))
+        d += Data("data".utf8); put(UInt32(320_000))
+        return d + Data(count: 320_000)
+    }()
+    static let pdf: Data = {
+        let d = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let c = CGContext(consumer: CGDataConsumer(data: d)!, mediaBox: &box, nil)!
+        c.beginPDFPage(nil); c.fill(CGRect(x: 50, y: 50, width: 100, height: 100)); c.endPDFPage(); c.closePDF()
+        return d as Data
+    }()
 
     func start() async -> URL {
         listener.newConnectionHandler = { c in
             c.start(queue: .global())
             c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
-                let path = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first.map(String.init) ?? ""
-                let body = Self.pages[path].map { Data($0.utf8) }
-                let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                let request = String(decoding: data ?? Data(), as: UTF8.self)
+                let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? ""
+                if path == "/never" { return }
+                let files = ["/silence.wav": ("audio/wav", Self.wav), "/file.pdf": ("application/pdf", Self.pdf)]
+                var body = files[path]?.1 ?? Self.pages[path].map { Data($0.utf8) }
+                let type = files[path]?.0 ?? "text/html; charset=utf-8"
+                // Players ask for parts of a file, and cannot jump without getting them.
+                var part = ""
+                if let all = body, let range = request.firstMatch(of: #/bytes=(\d+)-(\d*)/#), let from = Int(range.1), from < all.count {
+                    let to = min(Int(range.2) ?? all.count - 1, all.count - 1)
+                    part = "Content-Range: bytes \(from)-\(to)/\(all.count)\r\n"
+                    body = all.subdata(in: from..<to + 1)
+                }
+                let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : part.isEmpty ? "200 OK" : "206 Partial Content")\r\nAccept-Ranges: bytes\r\n\(part)Content-Type: \(type)\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                 // The app's data is slow, like a real one.
                 DispatchQueue.global().asyncAfter(deadline: .now() + (path == "/data" ? 0.3 : 0.02)) {
                     c.send(content: Data(head.utf8) + (body ?? Data()), completion: .contentProcessed { _ in c.cancel() })

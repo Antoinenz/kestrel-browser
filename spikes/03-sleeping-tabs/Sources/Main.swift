@@ -26,6 +26,7 @@ import WebKit
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     var browser: BrowserWindow!
+    var sleeper: Sleeper?
     let args = Array(CommandLine.arguments.dropFirst())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -36,19 +37,10 @@ import WebKit
         browser = BrowserWindow(dataStore: check == nil ? .default() : .nonPersistent())
         NSApp.mainMenu = menu()
         if needsFocus { browser.window.makeKeyAndOrderFront(nil); NSApp.activate() } else { browser.window.orderBack(nil) }
-        guard let check else { return }
+        guard let check else { sleeper = Sleeper(browser: browser); return }
         setvbuf(stdout, nil, _IOLBF, 0)
         Task {
-            let checks = Checks(browser: browser)
-            switch check {
-            case "--check-state": await checks.state()
-            case "--check-wake": await checks.wake()
-            case "--check-newtab": await checks.newTab()
-            case "--check-keys": await checks.keys()
-            case "--check-sites": await checks.sites()
-            case "--check-look": await checks.look()
-            default: print("unknown check")
-            }
+            await Checks(browser: browser).run(check)
             exit(0)
         }
     }
