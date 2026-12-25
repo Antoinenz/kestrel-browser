@@ -230,7 +230,7 @@ Wikipedia, GitHub, BBC News, YouTube and The Guardian, with no tab put to sleep 
 
 ### The keychain dialog
 
-When a page stores an encryption key (BBC and YouTube do), WebKit protects it with a key of the app, which it keeps in the keychain. An ad-hoc signed app counts as a different app after every build, so macOS asks for the user's password and the page hangs until then. In the spikes the app now supplies that key itself (`_webCryptoMasterKeyForWebView`, private).
+When a page stores an encryption key (at least one of the five sites above does), WebKit protects it with a key of the app, which it keeps in the keychain. An ad-hoc signed app counts as a different app after every build, so macOS asks for the user's password and the page hangs until then. In the spikes the app now supplies that key itself (`_webCryptoMasterKeyForWebView`, private).
 
 **Decision for the real app:** keep the key in the keychain, and sign every build with one stable certificate, as Fidget and Stems do.
 
