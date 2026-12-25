@@ -60,7 +60,7 @@ Bridge rules:
 - Exposed to other packages through protocols (`PaintSignalProvider`, etc.) so removing SPI is deleting one package.
 - Required for a Mac App Store build to be possible at all; also contains the DDG private-initializer usage.
 
-Dependencies: rusqlite (MIT), UniFFI (MPL-2.0) and a public-suffix crate in the core (check its licence when adding it); Sparkle >= 2.6.2 (MIT-style; ship full LICENSE) in the app if a paid membership is added.
+Dependencies: rusqlite (MIT), UniFFI (MPL-2.0) and a public-suffix crate in the core (check its licence when adding it). The updater is our own ([14](14-releases.md)).
 
 ## 4. Tab model and lifecycle
 
@@ -178,8 +178,8 @@ What the free account does and does not give (general knowledge of Apple's progr
 
 Distribution tiers:
 1. **Personal (now):** Xcode build on the author's Mac, signed with the same certificate every time. With ad-hoc signing macOS asks for the keychain password after each build ([Spike 4](spike-results.md)).
-2. **Public source release (supported from day one):** a README with build-from-source steps (Xcode version, how to pick a signing team or ad-hoc sign, one build script). Optionally, unsigned or ad-hoc binaries on GitHub Releases with instructions for getting past Gatekeeper (`xattr -dr com.apple.quarantine`, or System Settings > Privacy & Security > Open Anyway; the old right-click Open shortcut was reportedly removed in recent macOS, so verify). Self-compilers update with `git pull` and a rebuild.
-3. **Later, only if wanted:** pay for the Developer Program, then Developer ID + Hardened Runtime + notarisation + Sparkle 2 (EdDSA), **Sparkle >= 2.6.2** (earlier versions had a signature-check bypass), and file the passkey entitlement request.
+2. **Public releases (since 2026-12-26):** GitHub Releases, signed with the app's own certificate instead of Apple's, with an updater of our own ([14](14-releases.md)). The first start needs System Settings > Privacy & Security > Open Anyway. Self-compilers update with `git pull` and a rebuild.
+3. **Later, only if wanted:** pay for the Developer Program, then Developer ID + Hardened Runtime + notarisation, and file the passkey entitlement request.
 
 Design consequences:
 - Depend on no entitlement that needs paid membership. Keep entitlements minimal so anyone can self-compile with their own free team.
@@ -245,7 +245,7 @@ Exit: usable as the author's daily browser for a week without a blank wake.
 - [ ] Proton Pass (native messages) and uBOL working; fallback rules only if needed
 - [ ] Bookmarks, history UI, settings, import
 - [ ] Polish pass: alignment, dark mode, VoiceOver, 1x/2x screenshot tests
-- [ ] Release pipeline: one build script, README build-from-source steps, unsigned or ad-hoc GitHub Release (Sparkle and notarisation only if a paid membership is added)
+- [x] Release pipeline and automatic updates ([14](14-releases.md)); notarisation only if a paid membership is added
 
 Exit: both extensions work in daily use; no known visual glitches.
 

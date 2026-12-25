@@ -31,7 +31,7 @@
 | Favicon fetching | Standard `<link rel=icon>` / `/favicon.ico` logic | Implement via JS evaluation or scheme handler |
 | Tab strip drag/reorder/tear-off | No maintained, suitably licensed AppKit Chrome-style tab library was found; DuckDuckGo's 3k-line `TabBarViewController` is too coupled to copy; NSWindow tabbing is not a fit | Re-implement with an `NSCollectionView` strip |
 | SQLite layer | rusqlite (MIT) | In the Rust core, so history and bookmarks are portable |
-| Sparkle (auto-update) | sparkle-project/Sparkle (MIT-style; ship its full multi-notice LICENSE) | Use **>= 2.6.2** (earlier versions had a signature-check bypass) |
+| Sparkle (auto-update) | sparkle-project/Sparkle (MIT-style; ship its full multi-notice LICENSE) | Not used: our own updater is one file ([14](14-releases.md)). If that changes, use **>= 2.6.2** (earlier versions had a signature-check bypass) |
 
 ## What *not* to expect to borrow
 

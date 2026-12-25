@@ -62,7 +62,7 @@
 | All Chrome extensions | Not possible on WebKit. Proton Pass and uBlock Origin Lite work ([Spike 1](spike-results.md)) | n/a |
 | Import from other browsers, with a first-launch setup | Bookmarks and history from Safari, Chrome and Helium | 2 |
 | No password manager | Same: Proton Pass | n/a |
-| Automatic updates (Sparkle) | Needs a paid Apple account to be smooth ([12](12-implementation-plan.md), section 11) | 3 |
+| Automatic updates (Sparkle) | Done, with a small updater of our own ([14](14-releases.md)) | 1 |
 | Widevine on request | WebKit uses Apple's FairPlay instead; Spike 7 tests which services play | n/a |
 
 ## Measured from the pictures
