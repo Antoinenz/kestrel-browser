@@ -5,6 +5,7 @@ import AppKit
 final class PageArea: NSView {
     private let cover = NSView()
     private var shown: Picture?
+    private let link = LinkLabel()
     var onTouch: (() -> Void)?
 
     init() {
@@ -31,10 +32,24 @@ final class PageArea: NSView {
         addSubview(view, positioned: where_, relativeTo: nil)
     }
 
+    /// Where the link under the pointer leads.
+    func showLink(_ url: URL?) {
+        link.stringValue = url?.absoluteString ?? ""
+        guard url != nil else { return link.removeFromSuperview() }
+        addSubview(link, positioned: .above, relativeTo: nil)
+        needsLayout = true
+    }
+    override func layout() {
+        super.layout()
+        let size = link.intrinsicContentSize
+        lay(link, 6, bounds.height - size.height - 6, min(size.width, bounds.width * 0.6), size.height)
+    }
+
     /// Everything happens in one go, so no frame in between can be empty.
     func show(_ page: NSView?, cover picture: Picture?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        link.removeFromSuperview()
         if let page { place(page, .above) }
         if let picture {
             cover.layer?.contentsScale = window?.backingScaleFactor ?? 2
@@ -58,4 +73,25 @@ final class PageArea: NSView {
     }
     override func mouseDown(with event: NSEvent) { onTouch?() }
     override func scrollWheel(with event: NSEvent) { onTouch?() }
+}
+
+/// Never in the way of the pointer.
+private final class LinkLabel: NSTextField {
+    init() {
+        super.init(frame: .zero)
+        (isEditable, isSelectable, isBordered, drawsBackground) = (false, false, false, false)
+        font = .systemFont(ofSize: 11)
+        textColor = .labelColor
+        lineBreakMode = .byTruncatingMiddle
+        wantsLayer = true
+        layer?.cornerRadius = 5
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var intrinsicContentSize: NSSize { let s = super.intrinsicContentSize; return NSSize(width: s.width + 12, height: s.height + 6) }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        Look.fill.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        cell?.drawInterior(withFrame: bounds.insetBy(dx: 4, dy: 3), in: self)
+    }
 }

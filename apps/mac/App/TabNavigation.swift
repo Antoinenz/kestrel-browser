@@ -106,6 +106,12 @@ extension Tab: WKUIDelegate {
         owner?.adopt(view, from: self, select: !flags.contains(.command) || flags.contains(.shift))
         return view
     }
+    /// The pointer moved to another thing in the page. There is no public way to learn where a link leads.
+    @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
+    func pointer(in view: WKWebView, over element: NSObject, flags: NSEvent.ModifierFlags, info: Any?) {
+        let link = element.responds(to: Selector(("absoluteLinkURL"))) ? element.value(forKey: "absoluteLinkURL") as? URL : nil
+        if self === owner?.selected { owner?.area.showLink(link) }
+    }
     func webViewDidClose(_ webView: WKWebView) { owner?.close(self) }
 
     /// Nothing if the page may not ask now: its tab is not the one in front, or the user has had enough.
