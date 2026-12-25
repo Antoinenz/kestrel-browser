@@ -69,7 +69,7 @@ import WebKit
 
     // MARK: Turning on and off
 
-    private static func read(_ path: String) async throws -> WKWebExtension {
+    static func read(_ path: String) async throws -> WKWebExtension {
         if path.hasSuffix(".appex") {
             guard let bundle = Bundle(path: path) else { throw CocoaError(.fileNoSuchFile) }
             return try await WKWebExtension(appExtensionBundle: bundle)
@@ -112,6 +112,15 @@ import WebKit
         troubles[id] = nil
         change(id) { $0.isOn = false }
     }
+    /// Always the same size, because some extensions hand over larger pictures than they are asked for.
+    func icon(_ one: Known, for tab: Tab?) -> NSImage? {
+        guard let own = running[one.id]?.action(for: tab)?.icon(for: CGSize(width: 16, height: 16)), own.size.width > 0, let icon = own.copy() as? NSImage else {
+            return NSImage(systemSymbolName: "\(one.name.prefix(1).lowercased()).square", accessibilityDescription: nil) ?? NSImage(systemSymbolName: "puzzlepiece", accessibilityDescription: nil)
+        }
+        let scale = 16 / max(own.size.width, own.size.height)
+        icon.size = NSSize(width: own.size.width * scale, height: own.size.height * scale)
+        return icon
+    }
     func setInToolbar(_ id: String, _ isInToolbar: Bool) { change(id) { $0.isInToolbar = isInToolbar } }
 
     /// Forgets it and everything it has saved.
@@ -148,7 +157,7 @@ import WebKit
         await turnOn(id)
     }
 
-    private static func explain(_ permissions: Set<WKWebExtension.Permission>, _ sites: Set<WKWebExtension.MatchPattern>) -> String {
+    static func explain(_ permissions: Set<WKWebExtension.Permission>, _ sites: Set<WKWebExtension.MatchPattern>) -> String {
         var lines: [String] = []
         if sites.contains(where: { $0.matchesAllHosts || $0.matchesAllURLs }) {
             lines.append(String(localized: "It can read and change every page you open, also what you type there, such as passwords."))

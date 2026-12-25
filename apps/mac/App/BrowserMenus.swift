@@ -93,7 +93,7 @@ extension BrowserWindow {
         let running = extensions.known.compactMap { one in extensions.running[one.id].map { (one, $0) } }
         let items = running.map { one, context in
             let item = NSMenuItem.action(one.name) { [weak self] in context.performAction(for: self?.selected) }
-            item.image = context.action(for: selected)?.icon(for: CGSize(width: 16, height: 16))
+            item.image = extensions.icon(one, for: selected)
             return item
         }
         let pins = running.map { one, _ in

@@ -78,7 +78,7 @@ final class Toolbar: NSView {
                 return new
             }()
             let action = all.running[one.id]?.action(for: browser.selected)
-            button.show(action?.icon(for: CGSize(width: 18, height: 18)), action?.label.isEmpty == false ? action!.label : one.name)
+            button.show(all.icon(one, for: browser.selected), action?.label.isEmpty == false ? action!.label : one.name)
             button.badge = action?.badgeText ?? ""
             button.isEnabled = action?.isEnabled ?? true
             return (one.id, button)
@@ -198,6 +198,7 @@ class IconButton: NSButton {
         self.size = size
         super.init(frame: .zero)
         if !symbol.isEmpty { show(symbol, name) }
+        title = ""
         isBordered = false
         wantsLayer = true
         layer?.cornerRadius = size < 12 ? 5 : Look.corner
