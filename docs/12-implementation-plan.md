@@ -93,17 +93,17 @@ Any live state --webViewWebContentProcessDidTerminate--> Sleeping (background) |
 
 ### Sleep policy (all configurable)
 
-- Modelled on DDG `TabSuspensionService`: `DispatchSource.makeMemoryPressureSource`; DDG reacts only to `.critical` and sleeps non-selected tabs idle > 10 min. **Kestrel's trigger is configurable**: pressure level (`.warning` / `.critical`), idle threshold, optional live-view soft cap, optional long idle timer (off by default). Defaults conservative; test `.warning` vs `.critical` delivery on large-RAM machines (Spike 4).
-- **Protected (never slept)**: selected, pinned, loading, audible, capturing (camera/mic/screen), picture-in-picture, PDF tabs. Muted tabs are excluded from sleeping because mute state is not persisted. Also active downloads.
-- Measure per-tab memory via `webProcessIdentifier` + `proc_pidinfo` (`phys_footprint` is believed to be the better metric; verify).
-- WebKit has its own memory-pressure handling (clears back-forward cache and idle processes); log interactions rather than assume.
+- Rules, protected tabs and the numbers are in [doc 03](03-tab-sleep-and-snapshots.md), as tested in Spike 4: nothing sleeps while memory is fine; at `.warning` only tabs older than 10 minutes and only when tabs use more than 25% of the Mac's memory; at `.critical` everything unprotected older than 30 s. One tab at a time, chosen by the core.
+- React to `DispatchSource.makeMemoryPressureSource`, and look again every minute while it lasts: the source only reports changes.
+- A tab's memory is the `phys_footprint` of its process (`_webProcessIdentifier` + `proc_pid_rusage`). Pages that share a process share the number.
+- Muted tabs: save the mute state with the tab, so they can sleep too.
 - Pre-wake: hover dwell (80-150 ms), shortcut-driven (Ctrl+Tab / Cmd+Option+Arrow), keep previous tab (A-B-A) warm. Cancellable and low priority. Hypothesis to test in Spike 2.
 
 ## 5. New-tab design
 
 - Focus first, draw second: create the tab model, select it and make the omnibox first responder on the same run-loop turn. No animation gates input (see doc 02).
 - Native new-tab page (AppKit), so there is nothing to load.
-- **Spare web view**: keep one unattached `WKWebView` per active profile **with a blank page loaded**. Spike 2 measured 20 ms instead of 100 ms to the first response, for about 10 MB ([results](spike-results.md)). Drop it when memory is short.
+- **Spare web view**: keep one unattached `WKWebView` per active profile **with a blank page loaded**. Hand it out only once that page has finished loading (Spike 4). Spike 2 measured 20 ms instead of 100 ms to the first response, for about 10 MB ([results](spike-results.md)). Drop it when memory is short.
 - Signpost `keyDown` to `becomeFirstResponder`; verify no dropped characters (50 attempts).
 
 ## 6. Extension host
@@ -223,7 +223,7 @@ Tasks, checklist form:
 - [ ] Build throwaway DDG test rig (or minimal host); load uBOL and Proton Pass Safari builds
 - [ ] Run filtering, login, autofill, passkey create/get on webauthn.io
 - [ ] Harness for snapshot-on-deselect and `interactionState` restore with timings
-- [ ] Harness to kill a web process and to induce memory pressure
+- [x] Harness to kill a web process and to simulate memory pressure
 - [ ] Two-profile isolation harness
 - [ ] Record results in `docs/spike-results.md`; update docs 02, 03, 05, 07
 

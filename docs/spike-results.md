@@ -176,6 +176,5 @@ At first GitHub and YouTube came back at the top, because they scroll there them
 
 ### Still open
 
-- Holding the old place was added after that filming. Filming again was cut short when the display went to sleep: no blank frames in the part that ran, but the article page moved by about 40 points during it, cause not known yet.
-- A tab that has been in the background for many minutes (Spike 4).
+- Holding the old place was added after that filming. Filmed again since: 64 switches, 0 blank and 0 wrong frames.
 - Sites that need a login, and pages with something half typed that WebKit does not restore.

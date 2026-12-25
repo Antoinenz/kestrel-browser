@@ -12,19 +12,27 @@ Safari appears to heavily limit tabs soon after you switch away, which saves RAM
 
 `SleepScheduler` decides when a background tab loses its web view.
 
-Inputs:
-- system memory pressure: `DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)`
-- tab age/idle time, most-recently-used (MRU) rank
-- tab "protection" flags (modelled on DuckDuckGo `TabSuspensionService`): selected, pinned, loading, audible, capturing media, picture-in-picture, PDF, active download, has unsaved form input (heuristic), recently active
-- total number of live web views (soft cap, configurable)
+The choice is made in the Rust core (`sleep.rs`): the app reports each tab's idle time, memory and whether it is protected, and the core names one tab or none. Then the app asks again.
 
-Default policy (tunable):
-- Never sleep the active tab or tabs in protected states.
-- Do nothing while memory pressure is normal and live count is under the soft cap.
-- On `.warning`: sleep least-recently-used unprotected tabs until pressure clears, one at a time.
-- On `.critical`: sleep aggressively.
-- Reference: DuckDuckGo reacts only to `.critical` and sleeps non-selected tabs idle more than 10 minutes. Kestrel makes the pressure level and idle threshold configurable and tests both (whether `.warning` arrives early enough on large-RAM Apple silicon is unknown).
-- Optional long idle timeout (e.g. 30-60 min) as a battery measure, off by default or conservative.
+- **Memory is fine:** no tab sleeps, however old it is.
+- **macOS warns** (`.warning`): only tabs left more than 10 minutes ago, and only when the tabs together use more than a quarter of the Mac's memory. The second rule is needed because this 8 GB Mac is at "warning" about 80% of the time in normal use, usually because of other apps.
+- **macOS is nearly out** (`.critical`): every unprotected tab left more than 30 seconds ago, one after the other.
+- **Which one first:** the largest result of idle time times memory. A big page left a while ago goes before a small one left long ago.
+- **Never:** the current tab, and protected ones (below). Pinned tabs and running downloads join that list when they exist.
+- All numbers can become settings. An optional long idle time to save battery is not needed: WebKit stops hidden pages completely after a few minutes ([measured](spike-results.md)).
+
+**Protected** means that sleeping would lose or stop something:
+
+| Protected because | How it is noticed |
+| --- | --- |
+| Playing sound, picture in picture | WebKit's private `_isPlayingAudio` and `_isPictureInPictureActive`. The public `requestMediaPlaybackState` also counts paused sound and silent video; it is the fallback |
+| Camera, microphone, full screen, still loading | Public properties |
+| Text typed and not sent, also in editable boxes and frames | A small script that notes real typing and forgets it when the form is sent |
+| PDF | The page's type; WebKit does not keep the place in a PDF |
+
+A paused video or recording does not protect a tab. Its position is saved and restored, still paused. A page woken by the pointer must not start playing by itself, so sound needs a click first, as in Safari.
+
+DuckDuckGo, for comparison, reacts only to `.critical` and then sleeps tabs left more than 10 minutes ago.
 
 This alone removes "tab slept 5 minutes after I opened it."
 
@@ -41,7 +49,7 @@ This alone removes "tab slept 5 minutes after I opened it."
 On tab switch to a sleeping/backgrounded tab:
 
 1. **First:** show the snapshot and flush it to the screen before touching any web view, also for a tab that is awake. No blank state is ever visible.
-2. Take the spare web view and restore `interactionState` (history, scroll and form text; this reloads the page, so anything only in its scripts is lost). If that fails, reload the saved URL. Hold the old scroll position until the page settles, because some sites scroll to the top themselves.
+2. Take the spare web view, **only if its blank page has finished loading** (otherwise that page can win over the restored one), and restore `interactionState` (history, scroll and form text; this reloads the page, so anything only in its scripts is lost). If that fails, reload the saved URL. Hold the old scroll position until the page settles, because some sites scroll to the top themselves.
 3. When the new web view reports it has painted, swap the live view in. Public signals are only `didCommit` and `didFinish` (DuckDuckGo uses `didFinish` plus a delay); `underPageBackgroundColor` reduces white flash. Two `requestAnimationFrame` calls after the page is back at its place, then a comparison with the snapshot, gave no blank frames in Spike 3. Swap instantly.
 4. Until swapped, the snapshot is **non-interactive**. The first click or scroll on it shows the live page at once, if it has painted. Do not attempt click replay at first (risky: wrong element, side effects).
 
@@ -59,7 +67,11 @@ Goal: for hover or shortcut switching, the live page is usually ready by the tim
 
 ## What we do not control
 
-WebKit and macOS manage WebContent process suspension/termination internally. If the OS or WebKit kills a process, `webViewWebContentProcessDidTerminate(_:)` fires. Implement the delegate so WebKit does not auto-reload on its own schedule: a background tab becomes a sleeping tab with its snapshot; the selected tab reloads once and shows an error page on a second crash within about 30 s. Never a blank or "sad tab" page unless reload fails.
+WebKit and macOS manage page processes themselves. When one dies, `webViewWebContentProcessDidTerminate(_:)` fires, and Kestrel handles it so that WebKit does not reload on its own schedule. All of this is [tested](spike-results.md):
+
+- **A hidden tab** becomes a sleeping tab with its picture. Scroll and form text come back, because `interactionState` can still be read after the process has died.
+- **The current tab** is loaded again at once, also with scroll and form text. WebKit alone loses the text here.
+- **Twice within 30 seconds** while it is the current tab: a page that says so, with a button to load it again. Crashes of hidden tabs do not count.
 
 Throttling of non-visible web views (timers, rendering) is expected; keep inactive web views detached/hidden, not rendering.
 
@@ -72,8 +84,6 @@ Throttling of non-visible web views (timers, rendering) is expected; keep inacti
 
 ## Open questions
 
-Spike 3 answered the ones about snapshots, paint and scrolling ([results](spike-results.md)). Left for Spike 4:
+Spikes 3 and 4 answered the rest ([results](spike-results.md)).
 
-- What happens to a page that has been in the background for many minutes?
-- Do media and audio sessions survive, or need explicit protection against sleeping?
-- How to notice unsaved work that WebKit does not restore, so the tab is protected?
+- Unsent work that is only in a page's scripts and was not typed, such as a drawing or a game. Only the owner's own rule for a site ("never sleep") can protect that.

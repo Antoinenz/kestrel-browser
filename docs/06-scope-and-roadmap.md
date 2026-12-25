@@ -40,6 +40,11 @@ Must have:
 - Tunable sleep policy UI and a "memory/battery" panel
 - Customisable shortcuts
 
+## Later ideas (from the owner)
+
+- **Optimising**, once the browser is in daily use: start time, memory per tab, battery.
+- **More of the web on disk.** WebKit already caches files on disk for each profile (Spike 5 measures how well). On top of that, Kestrel could keep whole pages: pinned tabs and favourites that open without a connection, or a saved copy of a page as it was. Decide after measuring what WebKit's own cache leaves to gain.
+
 ## Deferred / explicitly not planned
 
 | Feature | Reason | Revisit if |

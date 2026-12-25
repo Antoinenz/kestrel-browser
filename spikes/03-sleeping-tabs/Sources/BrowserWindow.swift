@@ -49,6 +49,7 @@ import WebKit
     func makeWebView() -> WKWebView {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = dataStore
+        c.preferences.isElementFullscreenEnabled = true
         // Like Safari. It also keeps a tab silent that wakes because the pointer rests on it.
         c.mediaTypesRequiringUserActionForPlayback = startsSilent ? .audio : []
         c.applicationNameForUserAgent = "Version/27.0 Safari/605.1.15"
