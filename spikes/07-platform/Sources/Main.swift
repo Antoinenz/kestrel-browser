@@ -11,7 +11,16 @@ import WebKit
     }
 }
 
+/// WebKit encrypts the keys that pages store with one key of the app. Left alone it keeps that in the keychain,
+/// which asks for the user's password after every build that is not signed with the same certificate.
+@MainActor final class KeyGiver: NSObject, WKNavigationDelegate {
+    var asked = 0
+    @objc(_webCryptoMasterKeyForWebView:completionHandler:)
+    func masterKey(for view: WKWebView, done: @escaping (Data?) -> Void) { asked += 1; done(Data(repeating: 7, count: 16)) }
+}
+
 @MainActor func probe() async {
+    let giver = KeyGiver()
     let c = WKWebViewConfiguration()
     c.websiteDataStore = .nonPersistent()
     c.preferences.isElementFullscreenEnabled = true
@@ -19,11 +28,13 @@ import WebKit
     let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
     window.contentView = view
     window.orderBack(nil)
+    view.navigationDelegate = giver
     view.load(URLRequest(url: URL(string: "https://example.com/")!))
     repeat { try? await Task.sleep(for: .milliseconds(200)) } while view.isLoading
     do {
         let answer = try await view.callAsyncJavaScript(script, contentWorld: .page) as? [[String]] ?? []
         for line in answer { print(line[0].padding(toLength: 44, withPad: " ", startingAt: 0) + line[1]) }
+        print("our own master key was asked for \(giver.asked) times")
     } catch { print(error) }
 }
 
@@ -58,6 +69,13 @@ await add('WebRTC', () => typeof RTCPeerConnection);
 await add('WebGL 2', () => !!document.createElement('canvas').getContext('webgl2'));
 await add('WebGPU', async () => !!(await navigator.gpu?.requestAdapter()));
 await add('WebCodecs', () => typeof VideoDecoder);
+await add('storing a page\'s encryption key', async () => {
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+    const db = await new Promise((yes, no) => { const r = indexedDB.open('keys', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => yes(r.result); r.onerror = no; });
+    const run = (mode, act) => new Promise((yes, no) => { const r = act(db.transaction('k', mode).objectStore('k')); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
+    await run('readwrite', s => s.put(key, 'a'));
+    return (await run('readonly', s => s.get('a')))?.type ?? 'lost';
+});
 await add('share sheet', () => typeof navigator.share);
 await add('clipboard', () => typeof navigator.clipboard?.writeText);
 await add('files: private storage (OPFS)', () => typeof navigator.storage?.getDirectory);

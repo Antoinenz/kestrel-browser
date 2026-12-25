@@ -267,6 +267,13 @@ struct Place {
         if response.isForMainFrame { nextIsDocument = response.response.mimeType == "application/pdf" }
         return .allow
     }
+    /// WebKit encrypts the keys that pages store with one key of the app. Without this it keeps that in the keychain,
+    /// which asks for the user's password after every new build, because the ad-hoc signature is different then.
+    @objc(_webCryptoMasterKeyForWebView:completionHandler:)
+    func masterKey(for view: WKWebView, done: @escaping (Data?) -> Void) {
+        done(view.configuration.websiteDataStore.isPersistent ? MasterKey.kept : MasterKey.passing)
+    }
+
     /// WebKit would load a visible page again by itself, but not a hidden one, which then comes back blank.
     /// Handling it here gives both the same treatment.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
