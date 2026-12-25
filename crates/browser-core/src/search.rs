@@ -1,8 +1,8 @@
-//! DuckDuckGo. Bangs such as `!w` need nothing special: DuckDuckGo handles them in both places.
+//! DuckDuckGo, the default search. Bangs that are not in `bangs.rs` go there as typed, because it has its own.
 
 use url::form_urlencoded::byte_serialize;
 
-fn encode(query: &str) -> String {
+pub(crate) fn encode(query: &str) -> String {
     byte_serialize(query.as_bytes()).collect()
 }
 
