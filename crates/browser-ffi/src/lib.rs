@@ -2,7 +2,13 @@
 
 mod storage;
 
-use browser_core::{bangs, disk::Disk, history::History, omnibox, search, sleep};
+use browser_core::{
+    StoreError, bangs,
+    disk::Disk,
+    history::History,
+    omnibox, search, sleep,
+    store::{Bookmark, Store},
+};
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
@@ -36,6 +42,15 @@ pub struct Page {
     pub title: String,
 }
 
+/// A page in the history or among the bookmarks.
+#[derive(uniffi::Record)]
+pub struct KeptPage {
+    pub url: String,
+    pub title: String,
+    /// When it was last visited, or bookmarked. Seconds since 1970.
+    pub time: i64,
+}
+
 /// How short of memory the system says it is.
 #[derive(uniffi::Enum)]
 pub enum Pressure {
@@ -52,11 +67,13 @@ pub struct TabUse {
     pub protected: bool,
 }
 
-/// The address bar and history of one profile.
+/// The address bar, history and bookmarks of one profile.
 #[derive(uniffi::Object, Default)]
 pub struct Core {
     history: Arc<Mutex<History>>,
-    /// Where visits are kept, and for which profile. Private windows have none.
+    /// The oldest first.
+    bookmarks: Mutex<Vec<Bookmark>>,
+    /// Where they are kept, and for which profile. Private windows have none.
     kept: Option<(Arc<Disk>, i64)>,
 }
 
@@ -89,22 +106,80 @@ impl Core {
             .collect()
     }
 
-    /// Visited pages that match the typed text, best first.
+    /// Visited pages that match the typed text, best first. Then bookmarks that are not among them.
     pub fn suggest(&self, text: &str, limit: u32) -> Vec<Page> {
-        self.history()
-            .suggest(text, limit as usize, now())
-            .into_iter()
-            .map(|p| Page { url: p.url, title: p.title })
-            .collect()
+        let (limit, now) = (limit as usize, now());
+        let mut pages = self.history().suggest(text, limit, now);
+        if pages.len() < limit {
+            let mut marks = History::default();
+            for b in self.marks().iter().filter(|b| !pages.iter().any(|p| p.url == b.url)) {
+                marks.record(&b.url, &b.title, b.added);
+            }
+            pages.extend(marks.suggest(text, limit - pages.len(), now));
+        }
+        pages.into_iter().map(|p| Page { url: p.url, title: p.title }).collect()
     }
 
     pub fn record_visit(&self, url: &str, title: &str) {
         let now = now();
         self.history().record(url, title, now);
-        if let Some((disk, profile)) = &self.kept {
-            let (profile, url, title) = (*profile, url.to_owned(), title.to_owned());
-            disk.run(move |store| store.visit(profile, &url, &title, now));
+        let (url, title) = (url.to_owned(), title.to_owned());
+        self.write(move |store, profile| store.visit(profile, &url, &title, now));
+    }
+
+    /// Visited pages that contain every word of the text, the last one first. All of them for blank text.
+    pub fn recent_pages(&self, text: &str, limit: u32) -> Vec<KeptPage> {
+        self.history()
+            .recent(text, limit as usize)
+            .into_iter()
+            .map(|p| KeptPage { url: p.url, title: p.title, time: p.last_visit })
+            .collect()
+    }
+
+    pub fn forget_page(&self, url: &str) {
+        self.history().forget(|p| p.url == url);
+        let url = url.to_owned();
+        self.write(move |store, profile| store.forget_page(profile, &url));
+    }
+
+    /// Forgets every page that was last visited at this time or later. Seconds since 1970.
+    pub fn forget_pages_since(&self, start: i64) {
+        self.history().forget(|p| p.last_visit >= start);
+        self.write(move |store, profile| store.forget_pages(profile, start, i64::MAX).map(drop));
+    }
+
+    /// The oldest first.
+    pub fn bookmarks(&self) -> Vec<KeptPage> {
+        self.marks().iter().map(|b| KeptPage { url: b.url.clone(), title: b.title.clone(), time: b.added }).collect()
+    }
+
+    pub fn is_bookmarked(&self, url: &str) -> bool {
+        self.marks().iter().any(|b| b.url == url)
+    }
+
+    /// Adds a bookmark, or gives the one there is this title.
+    pub fn save_bookmark(&self, url: &str, title: &str) {
+        let mut new = Bookmark { url: url.to_owned(), title: title.to_owned(), added: now() };
+        let mut marks = self.marks();
+        if let Some(old) = marks.iter_mut().find(|b| b.url == url) {
+            new.added = old.added;
+            *old = new.clone();
+        } else {
+            marks.push(new.clone());
         }
+        drop(marks);
+        self.write(move |store, profile| store.save_bookmark(profile, &new));
+    }
+
+    pub fn forget_bookmark(&self, url: &str) {
+        self.marks().retain(|b| b.url != url);
+        let url = url.to_owned();
+        self.write(move |store, profile| store.forget_bookmark(profile, &url));
+    }
+
+    /// Where these words are searched for, even if they look like an address or have a bang.
+    pub fn search_url(&self, text: &str) -> String {
+        search::results_url(text)
     }
 
     pub fn search_suggestions_url(&self, text: &str) -> String {
@@ -131,7 +206,7 @@ impl Core {
 }
 
 impl Core {
-    fn stored(disk: Arc<Disk>, profile: i64) -> Self {
+    fn stored(disk: Arc<Disk>, profile: i64, bookmarks: Vec<Bookmark>) -> Self {
         let history = Arc::<Mutex<History>>::default();
         let filling = Arc::clone(&history);
         // Visits from now on are written after this has read the file, so none is counted twice.
@@ -143,7 +218,19 @@ impl Core {
             *history = stored;
             Ok(())
         });
-        Self { history, kept: Some((disk, profile)) }
+        Self { history, bookmarks: Mutex::new(bookmarks), kept: Some((disk, profile)) }
+    }
+
+    /// Does it on disk, for this profile, in the background.
+    fn write(&self, job: impl FnOnce(&mut Store, i64) -> Result<(), StoreError> + Send + 'static) {
+        if let Some((disk, profile)) = &self.kept {
+            let profile = *profile;
+            disk.run(move |store| job(store, profile));
+        }
+    }
+
+    fn marks(&self) -> MutexGuard<'_, Vec<Bookmark>> {
+        self.bookmarks.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn history(&self) -> MutexGuard<'_, History> {
@@ -175,6 +262,21 @@ mod tests {
         leads("!w kite", "https://wikipedia.org/w/index.php?search=kite", true, "kite", Some("Wikipedia"));
         leads("!w", "https://wikipedia.org/", false, "", Some("Wikipedia"));
         assert!(Core::new().resolve(" ").is_none());
+    }
+
+    #[test]
+    fn bookmarks_are_suggested_after_visited_pages() {
+        let core = Core::new();
+        core.save_bookmark("https://a.nz/kite", "Kites");
+        core.save_bookmark("https://b.nz/kite", "More kites");
+        core.record_visit("https://b.nz/kite", "More kites");
+        let found: Vec<_> = core.suggest("kite", 5).into_iter().map(|p| p.url).collect();
+        assert_eq!(found, ["https://b.nz/kite", "https://a.nz/kite"]);
+        core.save_bookmark("https://a.nz/kite", "Renamed");
+        core.forget_bookmark("https://b.nz/kite");
+        assert_eq!((core.bookmarks().len(), core.bookmarks()[0].title.as_str()), (1, "Renamed"));
+        core.forget_pages_since(0);
+        assert!(core.recent_pages("", 5).is_empty() && core.is_bookmarked("https://a.nz/kite"));
     }
 
     #[test]

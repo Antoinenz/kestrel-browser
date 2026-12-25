@@ -5,7 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Result, params};
 use std::path::Path;
 
 /// Each step takes the file from one version to the next. Never change one that has been released, only add.
-const STEPS: &[&str] = &["
+const STEPS: &[&str] = &[
+    "
     CREATE TABLE profile (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL,
@@ -38,7 +39,17 @@ const STEPS: &[&str] = &["
         tab INTEGER PRIMARY KEY REFERENCES tab ON DELETE CASCADE,
         data BLOB NOT NULL
     );
-"];
+",
+    "
+    CREATE TABLE bookmark (
+        profile INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        added INTEGER NOT NULL,
+        PRIMARY KEY (profile, url)
+    ) WITHOUT ROWID;
+",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -46,6 +57,14 @@ pub struct Profile {
     pub name: String,
     /// What the web engine calls this profile's cookies and site data. Never changes.
     pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    pub url: String,
+    pub title: String,
+    /// Seconds since 1970.
+    pub added: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -141,6 +160,37 @@ impl Store {
             "DELETE FROM page WHERE profile = ? AND last_visit >= ? AND last_visit < ?",
             params![profile, start, end],
         )
+    }
+
+    pub fn forget_page(&self, profile: i64, url: &str) -> Result<()> {
+        self.db.execute("DELETE FROM page WHERE profile = ? AND url = ?", params![profile, url])?;
+        Ok(())
+    }
+
+    // MARK: Bookmarks
+
+    /// The oldest first.
+    pub fn bookmarks(&self, profile: i64) -> Result<Vec<Bookmark>> {
+        let mut query =
+            self.db.prepare("SELECT url, title, added FROM bookmark WHERE profile = ? ORDER BY added, url")?;
+        let bookmarks =
+            query.query_map([profile], |r| Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added: r.get(2)? }))?;
+        bookmarks.collect()
+    }
+
+    /// Adds it, or gives the one there is this title.
+    pub fn save_bookmark(&self, profile: i64, bookmark: &Bookmark) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO bookmark (profile, url, title, added) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT DO UPDATE SET title = ?3",
+            params![profile, bookmark.url, bookmark.title, bookmark.added],
+        )?;
+        Ok(())
+    }
+
+    pub fn forget_bookmark(&self, profile: i64, url: &str) -> Result<()> {
+        self.db.execute("DELETE FROM bookmark WHERE profile = ? AND url = ?", params![profile, url])?;
+        Ok(())
     }
 
     // MARK: Windows
@@ -272,6 +322,23 @@ mod tests {
         assert_eq!(store.forget_pages(1, 20, 30).unwrap(), 1);
         assert_eq!(store.pages(1).unwrap().len(), 2);
         assert_eq!(store.pages(2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn bookmarks_keep_their_order_when_renamed() {
+        let store = Store::in_memory().unwrap();
+        let bookmark = |url: &str, title: &str, added| Bookmark { url: url.to_owned(), title: title.to_owned(), added };
+        for (profile, one) in [
+            (1, bookmark("b", "B", 1)),
+            (1, bookmark("a", "A", 2)),
+            (2, bookmark("a", "Other", 3)),
+            (1, bookmark("b", "New", 9)),
+        ] {
+            store.save_bookmark(profile, &one).unwrap();
+        }
+        assert_eq!(store.bookmarks(1).unwrap(), [bookmark("b", "New", 1), bookmark("a", "A", 2)]);
+        store.forget_bookmark(1, "a").unwrap();
+        assert_eq!((store.bookmarks(1).unwrap().len(), store.bookmarks(2).unwrap().len()), (1, 1));
     }
 
     #[test]

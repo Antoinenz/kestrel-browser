@@ -89,9 +89,10 @@ impl Storage {
         Ok(self.reader().add_profile(name, data)?.into())
     }
 
-    /// The address bar and history of a profile. Its stored history arrives a moment later.
+    /// The address bar, history and bookmarks of a profile. Its stored history arrives a moment later.
     pub fn core(&self, profile: i64) -> Arc<Core> {
-        Arc::new(Core::stored(Arc::clone(&self.disk), profile))
+        let bookmarks = self.reader().bookmarks(profile).unwrap_or_default();
+        Arc::new(Core::stored(Arc::clone(&self.disk), profile, bookmarks))
     }
 
     pub fn windows(&self) -> Result<Vec<SavedWindow>, StorageError> {

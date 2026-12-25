@@ -70,6 +70,26 @@ impl History {
         });
     }
 
+    /// Pages that contain every word of the text, the last visited first. All of them for blank text.
+    pub fn recent(&self, text: &str, limit: usize) -> Vec<Page> {
+        let text = typed_form(text.trim());
+        let words: Vec<Finder> = text.split_whitespace().map(|w| Finder::new(w.as_bytes())).collect();
+        let mut found: Vec<&Page> =
+            self.entries.iter().filter(|e| match_quality(e, &words).is_some()).map(|e| &e.page).collect();
+        let order = |a: &&Page, b: &&Page| b.last_visit.cmp(&a.last_visit).then_with(|| a.url.cmp(&b.url));
+        if found.len() > limit && limit > 0 {
+            found.select_nth_unstable_by(limit - 1, order);
+        }
+        found.truncate(limit);
+        found.sort_unstable_by(order);
+        found.into_iter().cloned().collect()
+    }
+
+    pub fn forget(&mut self, is_gone: impl Fn(&Page) -> bool) {
+        self.entries.retain(|e| !is_gone(&e.page));
+        self.by_url = self.entries.iter().enumerate().map(|(i, e)| (e.page.url.clone(), i)).collect();
+    }
+
     pub fn into_pages(self) -> impl Iterator<Item = Page> {
         self.entries.into_iter().map(|e| e.page)
     }
@@ -230,6 +250,30 @@ mod tests {
             h.suggest("new", 5, NOW),
             [Page { url: "https://a.example/".into(), title: "New".into(), visits: 2, last_visit: NOW }]
         );
+    }
+
+    #[test]
+    fn the_last_visited_come_first_in_the_list() {
+        let h = history(&[
+            ("https://a.nz/", "Red", 9, 3),
+            ("https://b.nz/", "Red kite", 1, 1),
+            ("https://c.nz/", "Blue", 1, 2),
+        ]);
+        let list = |text, limit| h.recent(text, limit).into_iter().map(|p| p.title).collect::<Vec<_>>();
+        assert_eq!(list("", 10), ["Red kite", "Blue", "Red"]);
+        assert_eq!(list("", 2), ["Red kite", "Blue"]);
+        assert_eq!(list("red", 10), ["Red kite", "Red"]);
+        assert!(list("", 0).is_empty());
+    }
+
+    #[test]
+    fn forgotten_pages_are_gone_and_can_come_back() {
+        let mut h = history(&[("https://a.nz/", "A", 9, 3), ("https://b.nz/", "B", 1, 1)]);
+        h.forget(|p| p.url == "https://a.nz/");
+        assert_eq!((h.len(), urls(&h, "a.nz").len(), urls(&h, "b.nz").len()), (1, 0, 1));
+        h.record("https://b.nz/", "", NOW);
+        h.record("https://a.nz/", "A", NOW);
+        assert_eq!((h.len(), h.recent("a.nz", 1)[0].visits), (2, 1));
     }
 
     #[test]
