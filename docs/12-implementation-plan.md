@@ -111,7 +111,7 @@ Package `ExtensionHost`, ported from DuckDuckGo's `SharedPackages/WebExtensions`
 
 - `WKWebExtension(resourceBaseURL:)` loads an unpacked directory or ZIP; attach `WKWebExtensionController` through `WKWebViewConfiguration.webExtensionController`. Load asynchronously after the first window shows.
 - Conform tabs and windows to `WKWebExtensionTab` / `WKWebExtensionWindow`.
-- `WKWebExtensionControllerDelegate` implementations: open tab/window, present action popup (anchor an `NSPopover` to the toolbar button), badge/action updates, the three permission prompts, native messaging.
+- `WKWebExtensionControllerDelegate` implementations: open tab/window, present action popup (anchor an `NSPopover` to the toolbar button), badge/action updates (in place, or an open popup closes), the three permission prompts, native messaging.
 - **Permissions**: grant uBOL host access so "Complete" filtering mode works.
 - **Per-profile extensions**: DDG's controller is app-wide; decide controller-per-profile in Spike 5.
 - Include DDG-style resilience: page-stub user scripts for missing Chrome APIs, background-page recovery. Expect fragility.

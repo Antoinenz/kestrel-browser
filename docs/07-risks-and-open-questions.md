@@ -4,7 +4,7 @@ Ranked roughly by how badly they could derail the project. Re-ranked after the r
 
 ## High
 
-1. **Proton Pass may not fully work under `WKWebExtension` in a third-party host.** Much smaller since Spike 1 ([results](spike-results.md)): uBOL blocks, and Proton Pass starts, answers its login page and shows its popup. Sign-in, filling and passkeys still need a hands-on test. Passkeys are less of a worry than before: Proton handles them itself via a MAIN-world script (no Apple entitlement), though cross-origin passkeys are a plausible failure. Fallbacks in doc 05.
+1. **Proton Pass and uBOL could break under `WKWebExtension` with a new macOS or extension version.** Both work today on macOS 27 ([Spike 1](spike-results.md)), but nobody supports this combination, so keep the spike's checks and run them after updates. Passkeys are less of a worry than before: Proton handles them itself via a MAIN-world script (no Apple entitlement), though cross-origin passkeys are a plausible failure. Fallbacks in doc 05.
 2. **Scope creep: "build a browser".** Mitigation: strict v1 scope (doc 06), vendor DuckDuckGo's Apache-2.0 extension host and leaf packages (doc 08).
 3. **UI quality bar.** The reference failure was Orion's visual glitches. Mitigation: AppKit + system text controls, screenshot tests, 1x/2x and light/dark.
 
