@@ -23,6 +23,7 @@ final class Checks {
             case "--check-menus": await checks.menus()
             case "--check-extensions": await checks.extensions()
             case "--check-installed": await checks.installedExtensions()
+            case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
             }
             exit(checks.failures == 0 ? 0 : 1)
@@ -618,6 +619,28 @@ final class Checks {
         }
         await picture(window, "31-installed")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// Real pages in a window, light and dark. By hand only, because it talks to the internet.
+    private func picturesForReadme() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = session.newWindow()
+        window.window.setContentSize(NSSize(width: 1280, height: 800))
+        let bird = "https://en.wikipedia.org/wiki/Common_kestrel", pages = [bird, "https://webkit.org/", "https://www.rust-lang.org/", "https://duckduckgo.com/about"]
+        for (i, page) in pages.enumerated() {
+            if i > 0 { window.newTab(nil) }
+            window.go(to: URL(string: page)!)
+            let tab = window.selected!
+            await until("\(page) loads") { !tab.isLoading && !tab.title.isEmpty }
+        }
+        window.select(window.tabs[0])
+        for (look, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            NSApp.appearance = NSAppearance(named: look)
+            window.go(to: URL(string: bird + (name == "dark" ? "?vectornightmode=1" : ""))!)
+            try? await Task.sleep(for: .seconds(2))
+            _ = await js(window.selected, "document.querySelector('#centralNotice')?.remove()")
+            await picture(window, name)
+        }
     }
 
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
