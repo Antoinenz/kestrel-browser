@@ -14,3 +14,7 @@ psl = "2"
 serde_json = "1"
 unicode-normalization = "0.1"
 url = "2"
+
+[[example]]
+name = "bang-table"
+test = true

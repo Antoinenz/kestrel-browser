@@ -1,6 +1,6 @@
-//! Decides whether typed text is an address or a search.
+//! Decides whether typed text is an address, a search, or a bang that leads to a site.
 
-use crate::search;
+use crate::{bangs, search};
 use std::net::Ipv4Addr;
 use url::Url;
 
@@ -8,6 +8,12 @@ use url::Url;
 pub enum Destination {
     Address(String),
     Search(String),
+    /// A site reached with a bang. Without words it opens the site itself.
+    Site {
+        name: &'static str,
+        words: String,
+        url: String,
+    },
 }
 
 impl Destination {
@@ -16,6 +22,7 @@ impl Destination {
         match self {
             Destination::Address(url) => url.clone(),
             Destination::Search(query) => search::results_url(query),
+            Destination::Site { url, .. } => url.clone(),
         }
     }
 }
@@ -28,6 +35,11 @@ pub fn resolve(input: &str) -> Option<Destination> {
     let text = input.trim();
     if text.is_empty() {
         return None;
+    }
+    if let Some((bang, words)) = bangs::find(text)
+        && let Some(url) = bang.url(&words)
+    {
+        return Some(Destination::Site { name: bang.site, words, url });
     }
     Some(match address(text) {
         Some(url) => Destination::Address(url),
@@ -48,8 +60,8 @@ fn address(text: &str) -> Option<String> {
 
     let end = text.find(['/', '?', '#']).unwrap_or(text.len());
     let (authority, rest) = text.split_at(end);
-    // `user@example.com` is an email address, so search for it.
-    if authority.is_empty() || authority.contains('@') {
+    // `user@example.com` is an email address and `!example.com` a bang, so search for them.
+    if authority.is_empty() || authority.contains(['@', '!']) {
         return None;
     }
     let (host, port) = split_port(authority)?;
@@ -168,7 +180,6 @@ mod tests {
             "note: buy milk",
             "std::vector",
             "me@example.com",
-            "!w kestrel",
             "a..com",
             "1/2",
             "/etc/hosts",
@@ -179,6 +190,33 @@ mod tests {
 
     #[test]
     fn a_search_loads_the_results_page() {
-        assert_eq!(resolve("!w red kite").unwrap().url(), "https://duckduckgo.com/?q=%21w+red+kite");
+        assert_eq!(resolve("red kite").unwrap().url(), "https://duckduckgo.com/?q=red+kite");
+    }
+
+    #[test]
+    fn a_known_bang_leads_to_its_site() {
+        let wikipedia =
+            |words: &str, url: &str| Destination::Site { name: "Wikipedia", words: words.into(), url: url.into() };
+        let found = resolve(" red kite !w ").unwrap();
+        assert_eq!(found, wikipedia("red kite", "https://wikipedia.org/w/index.php?search=red+kite"));
+        assert_eq!(found.url(), "https://wikipedia.org/w/index.php?search=red+kite");
+        assert_eq!(resolve("!w"), Some(wikipedia("", "https://wikipedia.org/")));
+        // An address can be what is searched for.
+        assert_eq!(
+            resolve("https://example.com/ !archived").unwrap().url(),
+            "https://web.archive.org/web/*/https://example.com/"
+        );
+    }
+
+    #[test]
+    fn other_bangs_go_to_the_search_engine_unchanged() {
+        for text in ["!no-such-bang red kite", "!example.com", "!example.com red kite", "!nas.lan", "!nas:80"] {
+            searches(text);
+        }
+        // Two words cannot be the name of a blog.
+        searches("!wpblog red kite");
+        for text in ["hello!", "wow !!", "a != b", "!"] {
+            searches(text);
+        }
     }
 }
