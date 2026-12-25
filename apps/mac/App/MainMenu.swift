@@ -36,6 +36,10 @@ enum MainMenu {
             item(String(localized: "Paste"), #selector(NSText.paste(_:)), "v"),
             item(String(localized: "Paste and Match Style"), #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             item(String(localized: "Select All"), #selector(NSText.selectAll(_:)), "a"),
+            .separator(),
+            item(String(localized: "Find in Page…"), #selector(BrowserWindow.findInPage), "f"),
+            item(String(localized: "Find Next"), #selector(BrowserWindow.findNext), "g"),
+            item(String(localized: "Find Previous"), #selector(BrowserWindow.findPrevious), "g", [.command, .shift]),
         ])
         // Zoom In works with and without Shift.
         let plus = item(String(localized: "Zoom In"), #selector(BrowserWindow.zoomIn), "=")

@@ -8,14 +8,14 @@ extension NSView {
     var isMirrored: Bool { userInterfaceLayoutDirection == .rightToLeft }
 }
 
-/// Tabs, then toolbar, then page. The suggestions lie over the page.
+/// Tabs, then toolbar, then page. The find bar and the suggestions lie over the page.
 final class RootView: NSView {
-    private let strip: NSView, bar: NSView, content: NSView, list: NSView
-    init(strip: NSView, bar: NSView, content: NSView, list: NSView) {
-        (self.strip, self.bar, self.content, self.list) = (strip, bar, content, list)
+    private let strip: NSView, bar: NSView, content: NSView, find: NSView, list: NSView
+    init(strip: NSView, bar: NSView, content: NSView, find: NSView, list: NSView) {
+        (self.strip, self.bar, self.content, self.find, self.list) = (strip, bar, content, find, list)
         super.init(frame: .zero)
         wantsLayer = true
-        for view in [content, bar, strip, list] { addSubview(view) }
+        for view in [content, find, bar, strip, list] { addSubview(view) }
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -28,6 +28,7 @@ final class RootView: NSView {
         lay(strip, gap, gap, width, row)
         lay(bar, gap, gap + row + gap, width, row)
         lay(content, gap, Look.header, width, bounds.height - Look.header - gap)
+        lay(find, bounds.width - gap - 14 - FindBar.size.width, Look.header + 10, FindBar.size.width, FindBar.size.height)
         lay(list, gap + Toolbar.fieldStart, Look.header - 1, width - Toolbar.fieldStart, list.frame.height)
         // Centre the window buttons on the tab row.
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {

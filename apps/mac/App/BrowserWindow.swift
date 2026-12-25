@@ -10,6 +10,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     let window: NSWindow
     let omnibox: Omnibox
     let area = PageArea()
+    let find = FindBar()
     private let list: TabList
     private var all: [UInt64: Tab] = [:]
     private(set) var tabs: [Tab] = []
@@ -37,13 +38,15 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         window.minSize = NSSize(width: 480, height: 320)
         // Private windows are always dark, so nobody takes one for another window.
         if profile.id == nil { window.appearance = NSAppearance(named: .darkAqua) }
-        window.contentView = RootView(strip: strip, bar: bar, content: area, list: omnibox.list)
+        window.contentView = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list)
         window.delegate = self
         omnibox.onGo = { [weak self] url, inNewTab in
             guard let self else { return }
             if inNewTab { open(URLRequest(url: url), from: selected, select: false) } else { go(to: url) }
         }
-        omnibox.onLeave = { [weak self] in if let view = self?.selected?.webView { self?.window.makeFirstResponder(view) } }
+        omnibox.onLeave = { [weak self] in self?.focusPage() }
+        find.page = { [weak self] in self?.selected?.trouble == nil ? self?.selected?.webView : nil }
+        find.onClose = { [weak self] in self?.focusPage() }
         area.onTouch = { [weak self] in
             guard let self, let selected else { return }
             if selected.isReady { area.uncover() } else { selected.hurry() }
@@ -57,6 +60,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         if all.isEmpty { newTab(nil) } else { follow() }
     }
 
+    private func focusPage() { if let view = selected?.webView { window.makeFirstResponder(view) } }
     func webView() -> WKWebView { profile.webView(size: area.bounds.size) }
 
     // MARK: Tabs
@@ -145,6 +149,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         let old = selected
         selected = tab
         omnibox.dismiss()
+        find.close()
         if let picture = tab.picture, tab.url != nil, tab.trouble == nil {
             // The picture goes out first. Making a web view takes several frames, and WebKit holds back
             // the window's drawing while a page returns to it.
@@ -319,6 +324,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     @objc func closeTab(_ sender: Any?) { if let selected { close(selected) } }
     @objc func openLocation(_ sender: Any?) { window.makeFirstResponder(omnibox.field) }
+    @objc func findInPage(_ sender: Any?) { find.open() }
+    @objc func findNext(_ sender: Any?) { if find.isHidden { find.open() } else { find.forward() } }
+    @objc func findPrevious(_ sender: Any?) { if find.isHidden { find.open() } else { find.back() } }
     @objc func reloadPage(_ sender: Any?) { selected?.reload() }
     @objc func reloadOrStop(_ sender: Any?) { if selected?.isLoading == true { stopPage(sender) } else { reloadPage(sender) } }
     @objc func stopPage(_ sender: Any?) { selected?.webView?.stopLoading() }
@@ -350,6 +358,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let view = selected?.webView
         switch item.action {
+        case #selector(findInPage), #selector(findNext), #selector(findPrevious): return view != nil && selected?.trouble == nil
         case #selector(reloadPage), #selector(printPage), #selector(zoomIn), #selector(zoomOut), #selector(zoomReset): return selected?.url != nil
         case #selector(stopPage): return view?.isLoading ?? false
         case #selector(pageBack): return selected?.canGoBack ?? false
