@@ -1,0 +1,211 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+struct Stats: CustomStringConvertible {
+    let sorted: [Double]
+    init(_ values: [Double]) { sorted = values.sorted() }
+    func at(_ q: Double) -> Double { sorted.isEmpty ? .nan : sorted[min(sorted.count - 1, Int(Double(sorted.count) * q))] }
+    var description: String { String(format: "median %.1f, max %.1f (n=%d)", at(0.5), sorted.last ?? .nan, sorted.count) }
+}
+
+@MainActor final class Checks {
+    let browser: BrowserWindow
+    init(browser: BrowserWindow) {
+        self.browser = browser
+        // Lets WebKit paint while other windows cover this one. Only for checks.
+        browser.configure = { $0.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
+    }
+
+    func wait(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+    func now() -> Double { CACurrentMediaTime() * 1000 }
+    func js(_ tab: Tab, _ script: String) async -> Any? { try? await tab.webView?.callAsyncJavaScript(script, contentWorld: .page) }
+
+    func open(_ url: URL) async -> Tab {
+        browser.newTab(nil)
+        browser.go(to: url)
+        let tab = browser.selected!
+        await wait(100)
+        while tab.webView?.isLoading == true { await wait(20) }
+        await wait(800)
+        return tab
+    }
+
+    // MARK: What a page keeps, and what a picture costs
+
+    func state() async {
+        let site = await PageServer().start()
+        await wait(800)
+        for page in ["article", "heavy", "app", "drawn"] {
+            let tab = await open(site.appending(path: page))
+            let view = tab.webView!
+            _ = await js(tab, """
+            window.count = 7;
+            const n = document.getElementById('name'); if (n) { n.value = 'Red kite'; document.getElementById('note').value = 'Some notes' }
+            (document.getElementById('s') ?? document.scrollingElement).scrollTo(0, \(page == "drawn" ? 0 : 3000))
+            """)
+            await wait(300)
+            print("\n\(page), \(Int(view.bounds.width)) x \(Int(view.bounds.height)) points")
+
+            var costs: [Double] = [], small: [Double] = []
+            var seen: CGImage?
+            for _ in 0..<10 { let t = now(); seen = await Picture.take(of: view); costs.append(now() - t) }
+            for _ in 0..<10 { let t = now(); _ = await Picture.take(of: view, width: 160); small.append(now() - t) }
+            guard let seen else { print("no picture"); continue }
+            let look = Picture.thumb(seen)
+            print("  picture \(seen.width) x \(seen.height): \(Stats(costs)) ms; 160 wide: \(Stats(small)) ms; variation \(Int(Picture.variation(look)))")
+            var compare: [Double] = []
+            for _ in 0..<10 { let t = now(); _ = Picture.difference(look, Picture.thumb(seen)); compare.append(now() - t) }
+            print("  shrinking and comparing: \(Stats(compare)) ms")
+            for (name, type, quality) in [("JPEG", UTType.jpeg, 0.8), ("HEIC", .heic, 0.7)] {
+                await Task.detached {
+                    let t = CACurrentMediaTime()
+                    guard let data = Picture.pack(seen, as: type, quality: quality) else { return }
+                    let packed = CACurrentMediaTime()
+                    _ = Picture.unpack(data)
+                    print(String(format: "  %@: %d KB, pack %.0f ms, unpack %.0f ms", name, data.count / 1024, (packed - t) * 1000, (CACurrentMediaTime() - packed) * 1000))
+                }.value
+            }
+            if page == "drawn" { save(seen, "drawn") }
+
+            // The comparison must be able to say no.
+            for distance in [4, 40, 400] {
+                _ = await js(tab, "(document.getElementById('s') ?? document.scrollingElement).scrollBy(0, \(distance))")
+                await wait(100)
+                if let moved = await Picture.take(of: view, width: 160) {
+                    print(String(format: "  scrolled by %d: differs by %.1f", distance, Picture.difference(look, Picture.thumb(moved))))
+                }
+                _ = await js(tab, "(document.getElementById('s') ?? document.scrollingElement).scrollBy(0, -\(distance))")
+            }
+            await wait(100)
+
+            // Can the picture be taken after the page has left the window?
+            func compareNow(_ name: String) async {
+                let t = now()
+                let image = await Picture.take(of: view)
+                print("  \(name): " + (image.map { String(format: "%.0f ms, differs by %.1f", now() - t, Picture.difference(look, Picture.thumb($0))) } ?? "no picture"))
+            }
+            browser.area.hideBehind(view)
+            await compareNow("picture while in the window")
+            view.removeFromSuperview()
+            await compareNow("just after leaving the window")
+            await wait(3000)
+            await compareNow("3 s after leaving the window")
+
+            let blob = view.interactionState as? Data
+            print("  session: \(blob.map { "\($0.count) bytes" } ?? "not data")")
+            browser.newTab(nil)
+            await wait(300)
+            tab.picture = Picture(seen)
+            await tab.sleep()
+            print("  asleep: \(tab.isAsleep), place kept: \(tab.saved.map { "\($0.place.y), inner \($0.place.inner)" } ?? "none")")
+            await wait(600)
+            browser.select(tab)
+            let t = now()
+            while tab.webView?.isLoading != false || tab.webView?.url == nil, now() - t < 8000 { await wait(5) }
+            let loaded = now() - t
+            while !tab.isReady, now() - t < 9000 { await wait(5) }
+            print(String(format: "  woke: loaded after %.0f ms, picture gone after %.0f ms", loaded, now() - t))
+            let after = await js(tab, """
+            const n = document.getElementById('name');
+            return [scrollY, document.getElementById('s')?.scrollTop ?? -1, n ? n.value + '|' + document.getElementById('note').value : '-', String(window.count)].join(', ')
+            """)
+            print("  after waking: page scroll, inner scroll, form, script value = \(after ?? "nothing"); pages to go back to: \(tab.webView?.backForwardList.backList.count ?? -1)")
+        }
+    }
+
+    private func save(_ image: CGImage, _ name: String) {
+        guard let folder = CommandLine.arguments.last, folder.hasPrefix("/") else { return }
+        try? Picture.pack(image, as: .png, quality: 1)?.write(to: URL(filePath: folder).appending(path: name + ".png"))
+    }
+
+    // MARK: Every frame of a switch
+
+    func wake() async {
+        let site = await PageServer().start()
+        await wait(800)
+        let area = browser.area.convert(browser.area.bounds, to: nil)
+        let height = browser.window.frame.height
+        let recorder = Recorder(crop: CGRect(x: area.minX + 2, y: height - area.maxY + 2, width: area.width - 4, height: area.height - 4))
+        do { try await recorder.start(browser.window) } catch { print("cannot film the window: \(error)"); return }
+        let other = await open(site.appending(path: "other"))
+        await wait(500)
+        guard let green = recorder.take().last?.look else { print("stopped: no frames, the display is off"); exit(3) }
+
+        enum Way: String, CaseIterable { case live = "awake tab", cold = "asleep, no spare", spare = "asleep, spare", hover = "asleep, 300 ms on the tab first" }
+        for page in ["article", "heavy", "app"] {
+            let tab = await open(site.appending(path: page))
+            _ = await js(tab, "(document.getElementById('s') ?? document.scrollingElement).scrollTo(0, 3000)")
+            await wait(400)
+            print("\n\(page)")
+            for way in Way.allCases {
+                var shown: [Double] = [], ready: [Double] = [], blank = 0, wrong = 0, total = 0, worst = 0.0
+                for round in 0..<8 {
+                    browser.select(other)
+                    await wait(way == .live && round % 2 == 1 ? 6000 : 500)
+                    guard let picture = tab.picture else { print("no picture"); break }
+                    browser.keepsSpare = way != .cold
+                    if way != .live {
+                        browser.sleep([tab])
+                        while !tab.isAsleep { await wait(5) }
+                        await wait(1200)
+                    }
+                    if way == .hover { browser.prepare(tab); await wait(300) }
+                    let target = Picture.thumb(picture.image)
+                    _ = recorder.take()
+                    let start = now()
+                    var done: Double?
+                    if tab.isReady { done = 0 } else { tab.onReady = { [self] in done = done ?? now() - start } }
+                    browser.select(tab)
+                    while done == nil, now() - start < 9000 { await wait(5) }
+                    await wait(400)
+                    let frames = recorder.take().filter { $0.time * 1000 >= start }
+                    // Frames that still show the old page do not count, only what follows it.
+                    let new = frames.drop { Picture.difference($0.look, green) < 4 }
+                    if let first = new.first { shown.append(first.time * 1000 - start) }
+                    ready.append(done ?? .nan)
+                    for frame in new {
+                        total += 1
+                        let far = Picture.difference(frame.look, target)
+                        worst = max(worst, far)
+                        if Picture.variation(frame.look) < 3 { blank += 1 } else if far > 6 { wrong += 1 }
+                    }
+                }
+                print("  \(way.rawValue): something to see after \(Stats(shown)) ms, live after \(Stats(ready)) ms; "
+                    + "\(total) new frames, \(blank) blank, \(wrong) unlike the picture, largest difference \(Int(worst))")
+            }
+        }
+        await recorder.stop()
+    }
+
+    // MARK: How the window looks
+
+    /// Draws the window's own layers to a file, so it works with the display off. The page is its picture.
+    func look() async {
+        let site = await PageServer().start()
+        var tabs: [Tab] = []
+        for page in ["article", "app", "drawn"] { tabs.append(await open(site.appending(path: page))) }
+        browser.close(browser.tabs[0])
+        browser.select(tabs[2])
+        await wait(300)
+        browser.sleep([tabs[1]])
+        await wait(300)
+        browser.select(tabs[0])
+        await wait(300)
+        for name in ["light", "dark"] {
+            browser.window.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
+            browser.area.show(tabs[0].webView!, cover: tabs[0].picture)
+            await wait(300)
+            let root = browser.window.contentView!.superview!
+            root.layoutSubtreeIfNeeded()
+            root.displayIfNeeded()
+            let size = root.bounds.size
+            let c = CGContext(data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8, bytesPerRow: 0,
+                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            c.scaleBy(x: 2, y: 2)
+            root.layer!.render(in: c)
+            save(c.makeImage()!, "look-" + name)
+        }
+        print("saved")
+    }
+}
