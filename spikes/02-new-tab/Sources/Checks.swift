@@ -86,7 +86,7 @@ final class PageServer {
         let word: [(String, UInt16)] = [("k", 40), ("e", 14), ("s", 1), ("t", 17), ("r", 15), ("e", 14), ("l", 37)]
 
         for (first, blocked) in [(false, false), (true, false), (false, true), (true, true)] {
-            KestrelApplication.browserKeysFirst = first
+            BrowserApplication.browserKeysFirst = first
             let tries = blocked ? 15 : 50
             var delays: [Double] = [], exact = 0, leaked = 0, skipped = 0
             for _ in 0..<tries {

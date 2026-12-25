@@ -3,31 +3,23 @@ import WebKit
 
 /// Keys that belong to the browser are handled before the page sees them. Left alone, AppKit offers every
 /// Command key to the focused web view first, which asks the page's process and only then tries the menu.
-@MainActor final class KestrelApplication: NSApplication {
+@MainActor final class BrowserApplication: NSApplication {
     static var browserKeysFirst = true
-    static let reserved = NSEvent.ModifierFlags([.command, .control])
+
+    /// Only the tabs menu goes first. Pages may still handle copy, find and the rest themselves.
+    /// The menu does the matching, because it knows keyboards without Latin letters.
+    weak var tabsMenu: NSMenu?
 
     override func sendEvent(_ event: NSEvent) {
-        if Self.browserKeysFirst, event.type == .keyDown, !event.modifierFlags.isDisjoint(with: Self.reserved),
-           let item = reservedItem(for: event), let action = item.action {
-            sendAction(action, to: item.target, from: item)
-            return
-        }
+        if Self.browserKeysFirst, event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
+           tabsMenu?.performKeyEquivalent(with: event) == true { return }
         super.sendEvent(event)
-    }
-
-    /// Only the Tabs menu is reserved. Pages may still handle copy, find and the rest themselves.
-    private func reservedItem(for event: NSEvent) -> NSMenuItem? {
-        let flags = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        return mainMenu?.item(withTitle: "Tabs")?.submenu?.items.first {
-            !$0.keyEquivalent.isEmpty && $0.keyEquivalentModifierMask == flags && $0.keyEquivalent == event.charactersIgnoringModifiers?.lowercased()
-        }
     }
 }
 
 @main struct Main {
     @MainActor static func main() {
-        let app = KestrelApplication.shared
+        let app = BrowserApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
@@ -87,6 +79,7 @@ import WebKit
                                 ("Open Location", #selector(BrowserWindow.openLocation(_:)), "l", .command),
                                 ("Next Tab", #selector(BrowserWindow.nextTab(_:)), "\t", .control),
                                 ("Previous Tab", #selector(BrowserWindow.previousTab(_:)), "\u{19}", [.control, .shift])], target: browser)
+        (NSApp as? BrowserApplication)?.tabsMenu = tabs
         for n in 1...9 {
             let item = tabs.addItem(withTitle: n == 9 ? "Last Tab" : "Tab \(n)", action: #selector(BrowserWindow.selectNumber(_:)), keyEquivalent: "\(n)")
             item.target = browser
