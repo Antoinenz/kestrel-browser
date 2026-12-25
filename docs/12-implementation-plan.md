@@ -228,14 +228,14 @@ Tasks, checklist form:
 - [ ] Record results in `docs/spike-results.md`; update docs 02, 03, 05, 07
 
 ### Phase 1 - Daily-driver shell (1-3 months)
-- [ ] Cargo workspace, UniFFI bridge, Xcode project and local packages; CI build (core also on Linux)
+- [ ] Cargo workspace, UniFFI bridge, Xcode project and local packages; CI build (core also on Linux). Done: all but CI
 - [ ] Tab state machine with unit tests (no web view). Done: order, selection, pinning, closing and reopening (`tabs.rs`)
-- [ ] Tab strip (deferred resize, drag, tear-off), omnibox with suggestions
-- [ ] Instant new tab; spare view per Spike 2 result
-- [ ] Snapshot/sleep/wake pipeline; termination handling; sleep policy
-- [ ] Keep typed text and place of the current tab for a crash (doc 03)
-- [ ] Profiles with switcher; persistence in the core; session restore
-- [ ] Downloads, find, print, fullscreen/PiP, permission/auth/cert UI, default browser
+- [ ] Tab strip (deferred resize, drag, tear-off), omnibox with suggestions. Done: all but tear-off; dragging not yet tried by hand
+- [x] Instant new tab; spare view per Spike 2 result
+- [x] Snapshot/sleep/wake pipeline; termination handling; sleep policy
+- [x] Keep typed text and place of the current tab for a crash (doc 03)
+- [ ] Profiles with switcher; persistence in the core; session restore. Done: all but the switcher; session cookies are not kept yet
+- [ ] Downloads, find, print, fullscreen/PiP, permission/auth/cert UI, default browser. Done: downloads, find. Written but not tried: print, full screen, password sheet, default browser
 - [ ] Shortcut map verified against Chrome's list
 
 Exit: usable as the author's daily browser for a week without a blank wake.

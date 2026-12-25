@@ -2,7 +2,7 @@
 
 A macOS browser that pairs an interface modelled on **[Helium](https://helium.computer)** (calm, compact, quick) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
 
-> Status: spikes, nearly done. The first core code is in `crates/`; the apps in `spikes/` are throwaway tests. Start with [`docs/spike-results.md`](docs/spike-results.md) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
+> Status: the spikes are done and a first version of the app runs. The core is in `crates/`, the Mac app in `apps/mac` (`./build.sh` there builds it; needs Xcode, Rust and XcodeGen). The apps in `spikes/` were throwaway tests. Start with [`docs/spike-results.md`](docs/spike-results.md) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
 
 ## Why this exists
 
