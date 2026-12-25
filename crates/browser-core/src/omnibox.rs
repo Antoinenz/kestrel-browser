@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn local_machines_open_over_http() {
         opens("localhost:5173", "http://localhost:5173/");
-        opens("192.168.1.114:43127", "http://192.168.1.114:43127/");
+        opens("192.168.1.20:8080", "http://192.168.1.20:8080/");
         opens("[::1]:80/x", "http://[::1]/x");
         opens("ste-1.lan", "http://ste-1.lan/");
         opens("nas/", "http://nas/");
