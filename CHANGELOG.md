@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0
+
+- Extensions made for Safari, such as Proton Pass and uBlock Origin Lite. Turn them on under Settings > Extensions
+- A menu with everything behind the three dots, and the same commands on a right click
+- Bookmarks, with a star in the address field
+- A window for the history, and deleting browsing data
+- Settings
+
 ## 0.1.0
 
 The first version to use every day.
