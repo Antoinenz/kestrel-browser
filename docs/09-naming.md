@@ -6,6 +6,17 @@ Brief: a fast, light, native-feeling browser built on WebKit. Name should be sho
 
 **Status: Kestrel is the chosen working name, pending a trademark check** (GitHub, App Store, domains and trademark databases; see the checklist below). The rest of this doc is the original candidate list.
 
+## Changing the name later
+
+The name is not final (owner, 2026-12-25), so a rename has to stay a small job:
+
+- **Code never uses the name.** Crates are `browser-core` and `browser-ffi`; types, files, settings keys and log categories are neutral too. Only docs may say Kestrel.
+- **The app's name lives in one file**, `apps/mac/Config/Name.xcconfig` (name, website, copyright line). Interface text gets it through a placeholder, so translations never contain it.
+- **The bundle identifier does not contain it either:** `com.antoinenz.browser`. macOS ties site data, extension data, permissions and the default-browser choice to that identifier, so it has to survive a rename. The data folder is named after the identifier, not the app.
+- **The icon** is one `.icon` bundle called `AppIcon`.
+
+A rename is then: edit that file, swap the icon, rename the repo, replace the word in the docs. Do it before the first public release if possible; people's habits and links are harder to change than the code. The apps in `spikes/` ignore these rules because they are thrown away.
+
 ## Candidates
 
 | Name | Rationale |
@@ -33,4 +44,4 @@ Brief: a fast, light, native-feeling browser built on WebKit. Name should be sho
 - [ ] Check domains (`.com`, `.app`, `.dev`) and social handles
 - [ ] Check trademark databases for software/browser classes
 - [ ] Say it aloud and type it into an address bar: `weft` / `kestrel`
-- [ ] Rename the repo and bundle identifier (`com.yourname.<name>`) once decided
+- [ ] Rename as described above

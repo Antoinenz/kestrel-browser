@@ -31,16 +31,17 @@ A Cargo workspace for the portable core, and one Xcode app target for the Mac wi
 ```
 Cargo.toml                   Rust workspace
 crates/
-  kestrel-core/              No Apple types; tested on Linux as well as the Mac
+  browser-core/              No Apple types; tested on Linux as well as the Mac
     model                    Profile, Window, Tab records, ids; settings; feature flags
     tabs                     Tab state machine, SleepScheduler, protection rules
     omnibox                  URL-vs-search detection, history ranking, suggestion merging
     search                   Engines (DuckDuckGo by default), suggestions, bangs
     store                    SQLite schema and migrations: history, bookmarks, sessions, per-profile data
-  kestrel-ffi/               UniFFI bindings; the only crate the Mac app links
+  browser-ffi/               UniFFI bindings; the only crate the Mac app links
 apps/mac/
   project.yml                XcodeGen; the .xcodeproj is generated, not committed
-  Kestrel/                   App target: AppDelegate, menus, window controllers, tab strip, omnibox UI, web views, SnapshotStore, data stores
+  Config/Name.xcconfig       The only place in the code with the app's name (09)
+  App/                       App target: AppDelegate, menus, window controllers, tab strip, omnibox UI, web views, SnapshotStore, data stores
   Packages/
     ExtensionHost/           WKWebExtensionController wiring, delegates, native messaging, popup hosting (ported from DDG)
     ContentBlocking/         uBOL integration policy; WKContentRuleList fallback (disabled by default)
@@ -102,7 +103,7 @@ Any live state --webViewWebContentProcessDidTerminate--> Sleeping (background) |
 
 - Focus first, draw second: create the tab model, select it and make the omnibox first responder on the same run-loop turn. No animation gates input (see doc 02).
 - Native new-tab page (AppKit), so there is nothing to load.
-- **Spare web view**: keep one spare unattached `WKWebView` per active profile **only if Spike 2 measurements justify it** (WebKit prewarming is unconfirmed; creation cost reports range from a few ms to 100+ ms, one report says warm-up did not help). Default implementation creates the web view lazily when the user commits a URL.
+- **Spare web view**: keep one unattached `WKWebView` per active profile **with a blank page loaded**. Spike 2 measured 20 ms instead of 100 ms to the first response, for about 10 MB ([results](spike-results.md)). Drop it when memory is short.
 - Signpost `keyDown` to `becomeFirstResponder`; verify no dropped characters (50 attempts).
 
 ## 6. Extension host
@@ -254,7 +255,19 @@ Exit: both extensions work in daily use; no known visual glitches.
 - [ ] Optional: tab groups (post-v1; Orion "projects" was not a feature, see decision (a))
 - [ ] Optional: notification bridge (Notification API to `UNUserNotificationCenter`, open tabs only)
 
-## 14. Decisions for the owner
+## 14. Languages
+
+English first, more later. These rules apply from the first line of app code, because adding them afterwards means touching everything:
+
+- **No visible text in the core.** It returns kinds and values, and the app chooses the words. For example, a suggestion is a `search` for "red kite", not "Search DuckDuckGo".
+- **All text in a string catalog** (`Localizable.xcstrings`), with a comment for translators and proper plurals. A check in CI fails on text written straight into a view.
+- **Layout follows the language.** Tab strip, toolbar and address bar mirror for right-to-left languages, and nothing has a fixed width that depends on English. Test with Xcode's double-length and right-to-left pseudo-languages.
+- **Shortcuts are matched by the system menu**, never by comparing letters, so they work on keyboards without Latin letters.
+- **Typing with an input method** (Japanese, Chinese, Korean) must work in the address bar: no suggestion or Return handling while a word is still being composed.
+- **Matching ignores accents and case**, so `maori` finds `Māori`. The core ranks by Unicode text, never by bytes.
+- **Dates, numbers and the search region** come from the system settings.
+
+## 15. Decisions for the owner
 
 | # | Decision | Outcome |
 |---|---|---|
@@ -266,3 +279,6 @@ Exit: both extensions work in daily use; no known visual glitches.
 | f | Languages | Rust core with a thin Swift layer on the Mac, so other platforms stay possible later (section 3, [01](01-architecture.md)) |
 | g | Tab strip | **Resolved:** horizontal first, vertical later |
 | h | Search | **Resolved:** good DuckDuckGo support is a main goal; it is the default engine |
+| i | Look and features | **Resolved:** Helium is the model ([13](13-helium-features.md)) |
+| j | Name | Not final. A rename must stay easy ([09](09-naming.md)) |
+| k | Languages | **Resolved:** English first, built so that others can be added (section 14) |

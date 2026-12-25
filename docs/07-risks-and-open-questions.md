@@ -31,5 +31,5 @@ Ranked roughly by how badly they could derail the project. Re-ranked after the r
 
 ## Open questions (owner decisions are in doc 12)
 
-- Resolved by the owner: GPL-3.0; a horizontal tab strip first, vertical later; Orion "projects" was not a feature, new tab defaults to `Cmd+T` as a setting, personal use first with public release possible (unsigned or self-compiled), and a free Apple Developer account (doc 12, section 14).
+- Resolved by the owner: GPL-3.0; a horizontal tab strip first, vertical later; Orion "projects" was not a feature, new tab defaults to `Cmd+T` as a setting, personal use first with public release possible (unsigned or self-compiled), and a free Apple Developer account (doc 12, section 15).
 - Questions only a Mac can answer: [doc 11, section 7](11-research-findings.md#7-questions-only-a-mac-can-answer).

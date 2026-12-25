@@ -72,3 +72,35 @@ Six ad and tracker scripts and one ordinary script were loaded into `example.com
 - `takeSnapshot` of a popup's web view that was in no window gave an empty image. The same view gave a correct one once it was inside a window.
 
 **Decision:** go. Both extensions work in our own app, so the from-scratch build continues with Spike 2.
+
+## Spike 2: window and instant new tab (2026-12-25, typing check still to run)
+
+**Method:** an AppKit window with a tab strip, address bar and native new tab page in [`spikes/02-new-tab`](../spikes/02-new-tab/), using the Rust core through UniFFI. Pages come from a small server inside the app, so the internet plays no part.
+
+### A spare web view is worth it, if it has already loaded a blank page
+
+20 tries each, in random order, run twice. The window was covered, so painting could not be measured. The time is from the command to load until the page's first response is shown (`didCommit`).
+
+| Web view | First response, median (run 1 / run 2) | Slowest | Cost |
+| --- | --- | --- | --- |
+| Made when needed | 100 / 102 ms | 289 / 568 ms | none |
+| Spare, never loaded anything | 104 / 106 ms | 280 / 290 ms | none |
+| **Spare, blank page loaded** | **20 / 22 ms** | 27 / 138 ms | about 10 MB |
+| Made when needed, session restored | 101 / 102 ms | 158 / 536 ms | none |
+
+- Making the view takes about 13 ms. The rest is WebKit starting a process, which it only does at the first load. That is why an unused spare does not help.
+- **Decision:** keep one spare per active profile with a blank page loaded, make the next one when it is taken, and drop it when memory is short. Waking a sleeping tab should take the spare as well; restoring a session into it still has to be measured (Spike 3).
+
+### The Rust core is fast enough to answer within the keystroke
+
+| Call from Swift | Median |
+| --- | --- |
+| Empty call across the bridge | 0.5 µs |
+| Address or search? | 2.3 µs |
+| Best 4 of 50,000 pages for the typed text | 0.9 to 2.1 ms, slowest 5.8 ms |
+
+A frame lasts 16.7 ms at 60 Hz. Copying the answer to Swift is not a concern.
+
+### Still to run
+
+Whether anything typed right after Cmd+T is lost, with the page idle and with it busy, and whether handling browser shortcuts before the page helps. It needs the keyboard, so `check-typing-when-away.sh` waits until nobody is using the Mac.
