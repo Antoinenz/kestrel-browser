@@ -16,6 +16,7 @@ struct Place {
     var x = 0.0, y = 0.0, inner = 0.0
     var path: [Int] = []
 
+    static let twoFrames = "for (let i = 0; i < 2; i++) await new Promise(r => requestAnimationFrame(r))"
     static let find = """
     let e = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
     while (e && !(e.scrollTop > 0 && e !== document.scrollingElement)) e = e.parentElement;

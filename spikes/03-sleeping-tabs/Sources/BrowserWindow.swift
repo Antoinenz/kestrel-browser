@@ -17,6 +17,8 @@ import WebKit
     /// A web view with a blank page loaded, so its process is already running.
     private var spare: WKWebView?
     var keepsSpare = true
+    /// How long the last switch took to hand its picture to the screen, in milliseconds.
+    private(set) var pictureCost = 0.0
     var configure: ((WKWebView) -> Void)?
 
     init(dataStore: WKWebsiteDataStore) {
@@ -31,7 +33,10 @@ import WebKit
         window.contentView = RootView(strip: strip, bar: bar, content: area, list: omnibox.list)
         window.center()
         omnibox.onGo = { [weak self] in self?.go(to: $0) }
-        area.onTouch = { [weak self] in self?.selected?.hurry() }
+        area.onTouch = { [weak self] in
+            guard let self, let selected else { return }
+            if selected.isReady { area.uncover() } else { selected.hurry() }
+        }
         newTab(nil)
         refillSpare(after: 0.5)
     }
@@ -83,6 +88,15 @@ import WebKit
         let old = selected
         selected = tab
         omnibox.dismiss()
+        if let picture = tab.picture, tab.url != nil {
+            // The picture goes out first. Making a web view takes several frames, and WebKit holds back
+            // the window's drawing while a page returns to it.
+            let start = CACurrentMediaTime()
+            area.show(nil, cover: picture)
+            strip.reload()
+            CATransaction.flush()
+            pictureCost = (CACurrentMediaTime() - start) * 1000
+        }
         tab.wake()
         showSelected()
         if let old { leave(old) }
@@ -91,18 +105,27 @@ import WebKit
 
     private func showSelected() {
         guard let selected else { return }
-        area.show(selected.webView ?? newTabPage, cover: selected.isReady ? nil : selected.picture)
+        area.show(selected.webView ?? newTabPage, cover: selected.webView == nil ? nil : selected.picture)
         if selected.webView != nil { newTabPage.removeFromSuperview() }
+        if selected.isReady { uncoverWhenPainted(selected) }
         omnibox.field.address = selected.url?.absoluteString ?? ""
         bar.update(for: selected)
         window.makeFirstResponder(selected.webView ?? omnibox.field)
+    }
+
+    /// Even a page that never slept can need a frame or two to paint when it comes back to the window.
+    private func uncoverWhenPainted(_ tab: Tab) {
+        guard tab.picture != nil, let view = tab.webView else { return }
+        let done = { [weak self] in if let self, tab === selected, tab.isReady { area.uncover() } }
+        Task { _ = try? await view.callAsyncJavaScript(Place.twoFrames, contentWorld: .defaultClient); done() }
+        Task { try? await Task.sleep(for: .seconds(1)); done() }
     }
 
     /// The old page stays underneath until its picture is taken.
     private func leave(_ tab: Tab) {
         guard let view = tab.webView, tabs.contains(tab) else { return }
         Task {
-            if tab.isReady, let image = await Picture.take(of: view) { tab.picture = Picture(image) }
+            if tab.isReady, let image = await Picture.take(of: view), let picture = await Picture.prepare(image) { tab.picture = picture }
             if tab !== selected { view.removeFromSuperview() }
         }
     }
@@ -126,7 +149,7 @@ import WebKit
             for tab in list where tab.webView != nil {
                 if tab === selected, let next = tabs.first(where: { $0 !== tab }) { select(next) }
                 guard tab !== selected else { continue }
-                if tab.picture == nil, let image = await Picture.take(of: tab.webView!) { tab.picture = Picture(image) }
+                if tab.picture == nil, let image = await Picture.take(of: tab.webView!) { tab.picture = await Picture.prepare(image) }
                 await tab.sleep()
             }
         }

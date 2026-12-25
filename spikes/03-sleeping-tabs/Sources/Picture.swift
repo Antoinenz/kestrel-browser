@@ -4,12 +4,30 @@ import WebKit
 
 /// The last look of a page. A full bitmap is about 14 MB, so most tabs should only keep the packed copy.
 @MainActor final class Picture {
-    let image: CGImage
+    /// Memory the screen can use as it is. An ordinary image is converted at the moment it is first shown,
+    /// which takes one to three frames.
+    let surface: IOSurface
     private let thumb: [UInt8]
 
-    init(_ image: CGImage) {
-        self.image = image
-        thumb = Self.thumb(image)
+    private init(_ surface: IOSurface, _ thumb: [UInt8]) { (self.surface, self.thumb) = (surface, thumb) }
+
+    static func prepare(_ image: CGImage) async -> Picture? {
+        let parts = await Task.detached { Self.surface(image).map { ($0, Self.thumb(image)) } }.value
+        return parts.map { Picture($0.0, $0.1) }
+    }
+
+    nonisolated static func surface(_ image: CGImage) -> IOSurface? {
+        let space = image.colorSpace?.model == .rgb ? image.colorSpace! : CGColorSpace(name: CGColorSpace.sRGB)!
+        guard let s = IOSurface(properties: [.width: image.width, .height: image.height, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA])
+        else { return nil }
+        s.lock(options: [], seed: nil)
+        defer { s.unlock(options: [], seed: nil) }
+        guard let c = CGContext(data: s.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: s.bytesPerRow,
+                                space: space, bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+        else { return nil }
+        c.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        if let list = space.copyPropertyList() { IOSurfaceSetValue(s, kIOSurfaceColorSpace, list) }
+        return s
     }
 
     static func take(of view: WKWebView, width: Int? = nil) async -> CGImage? {
@@ -86,6 +104,7 @@ import WebKit
 /// so WebKit paints it. That is how a page wakes, or is photographed, without the user seeing it.
 @MainActor final class PageArea: NSView {
     private let cover = NSView()
+    private var shown: Picture?
     var onTouch: (() -> Void)?
 
     init() {
@@ -113,18 +132,20 @@ import WebKit
     }
 
     /// Everything happens in one go, so no frame in between can be empty.
-    func show(_ page: NSView, cover picture: Picture?) {
+    func show(_ page: NSView?, cover picture: Picture?) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        place(page, .above)
+        if let page { place(page, .above) }
         if let picture {
             cover.layer?.contentsScale = window?.backingScaleFactor ?? 2
-            cover.layer?.contents = picture.image
+            if shown !== picture { cover.layer?.contents = picture.surface }
+            shown = picture
             place(cover, .above)
         } else { uncover() }
         CATransaction.commit()
     }
     func uncover() {
+        shown = nil
         cover.removeFromSuperview()
         cover.layer?.contents = nil
     }

@@ -96,7 +96,7 @@ struct Stats: CustomStringConvertible {
             print("  session: \(blob.map { "\($0.count) bytes" } ?? "not data")")
             browser.newTab(nil)
             await wait(300)
-            tab.picture = Picture(seen)
+            tab.picture = await Picture.prepare(seen)
             await tab.sleep()
             print("  asleep: \(tab.isAsleep), place kept: \(tab.saved.map { "\($0.place.y), inner \($0.place.inner)" } ?? "none")")
             await wait(600)
@@ -133,17 +133,23 @@ struct Stats: CustomStringConvertible {
         guard let green = recorder.take().last?.look else { print("stopped: no frames, the display is off"); exit(3) }
 
         enum Way: String, CaseIterable { case live = "awake tab", cold = "asleep, no spare", spare = "asleep, spare", hover = "asleep, 300 ms on the tab first" }
-        for page in ["article", "heavy", "app"] {
+        for page in ["article", "heavy", "app"] where CommandLine.arguments.count < 3 || CommandLine.arguments.contains(page) {
             let tab = await open(site.appending(path: page))
             _ = await js(tab, "(document.getElementById('s') ?? document.scrollingElement).scrollTo(0, 3000)")
             await wait(400)
             print("\n\(page)")
+            var seen: [UInt8]? = recorder.take().last?.look
             for way in Way.allCases {
-                var shown: [Double] = [], ready: [Double] = [], blank = 0, wrong = 0, total = 0, worst = 0.0
+                var shown: [Double] = [], ready: [Double] = [], busy: [Double] = [], cost: [Double] = [], blank = 0, wrong = 0, total = 0, worst = 0.0
                 for round in 0..<8 {
+                    // How the camera sees the page is the standard, not the picture, which has twice the detail.
+                    if browser.selected !== tab { browser.select(tab); await wait(600) }
+                    _ = recorder.take()
+                    _ = await js(tab, "document.body.style.outline = '1px solid transparent'")
+                    seen = recorder.take().last?.look ?? seen
                     browser.select(other)
                     await wait(way == .live && round % 2 == 1 ? 6000 : 500)
-                    guard let picture = tab.picture else { print("no picture"); break }
+                    guard tab.picture != nil, let target = seen else { print("no picture"); break }
                     browser.keepsSpare = way != .cold
                     if way != .live {
                         browser.sleep([tab])
@@ -151,12 +157,13 @@ struct Stats: CustomStringConvertible {
                         await wait(1200)
                     }
                     if way == .hover { browser.prepare(tab); await wait(300) }
-                    let target = Picture.thumb(picture.image)
                     _ = recorder.take()
                     let start = now()
                     var done: Double?
                     if tab.isReady { done = 0 } else { tab.onReady = { [self] in done = done ?? now() - start } }
                     browser.select(tab)
+                    busy.append(now() - start)
+                    cost.append(browser.pictureCost)
                     while done == nil, now() - start < 9000 { await wait(5) }
                     await wait(400)
                     let frames = recorder.take().filter { $0.time * 1000 >= start }
@@ -171,7 +178,7 @@ struct Stats: CustomStringConvertible {
                         if Picture.variation(frame.look) < 3 { blank += 1 } else if far > 6 { wrong += 1 }
                     }
                 }
-                print("  \(way.rawValue): something to see after \(Stats(shown)) ms, live after \(Stats(ready)) ms; "
+                print("  \(way.rawValue): something to see after \(Stats(shown)) ms, live after \(Stats(ready)) ms, app busy for \(Stats(busy)) ms, picture sent in \(Stats(cost)) ms; "
                     + "\(total) new frames, \(blank) blank, \(wrong) unlike the picture, largest difference \(Int(worst))")
             }
         }
