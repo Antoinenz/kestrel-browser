@@ -107,9 +107,26 @@ final class Checks {
         expect(first.canGoBack, "the page before it is still there")
         window.pageBack(nil)
         expect(first.trouble == nil && first.title == "Article", "and going back shows it")
+        _ = await js(first, "const e = document.querySelector('textarea'); e.focus(); document.execCommand('insertText', false, 'Half a message'); scrollTo(0, 2000)")
+        try? await Task.sleep(for: .milliseconds(1500))
         let old = first.process
         kill(old, SIGKILL)
         await until("a page whose process dies comes back") { first.isReady && first.process != old && first.process > 0 }
+        await until("with what was typed") { await js(first, "return document.querySelector('textarea').value") as? String == "Half a message" }
+        await until("and where it was scrolled") { await number(first, "return scrollY") == 2000 }
+
+        // Finding words and answering messages
+        window.findInPage(nil)
+        window.find.look(for: "part 7")
+        await until("words are found in the page") { await js(first, "return getSelection().toString().toLowerCase()") as? String == "part 7" }
+        window.find.look(for: "nowhere to be found")
+        await until("or not") { window.find.says == String(localized: "Not found") }
+        await picture(window, "7-find")
+        window.find.close()
+        _ = await js(first, "setTimeout(() => window.answer = confirm('Shall we?'), 200)")
+        await until("a page can ask a question") { window.window.attachedSheet != nil }
+        window.window.sheets.first?.defaultButtonCell?.performClick(nil)
+        await until("and gets the answer") { await js(first, "return window.answer") as? Bool == true }
 
         // Downloads
         _ = await js(first, "document.querySelector('#file').click()")
@@ -121,15 +138,20 @@ final class Checks {
         await until("a second one gets another name") { session.downloads.items.first?.file?.lastPathComponent == "notes 2.txt" }
 
         // Private
-        let hidden = session.newWindow(isPrivate: true)
+        var hidden = session.newWindow(isPrivate: true)
         hidden.go(to: site.appending(path: "article"))
         await until("a private page loads") { hidden.selected?.title == "Article" }
         await picture(hidden, "5-private")
         hidden.window.close()
+        weak let gone = hidden
+        hidden = window
+        await until("a closed window is gone from memory") { gone == nil }
 
         // Quitting and coming back
         window.zoomIn(nil)
         let titles = window.tabs.map(\.title)
+        try? await Task.sleep(for: .milliseconds(300))
+        let place = await number(first, "return Math.round(scrollY)")
         await session.finish()
         expect(session.storage.takeError() == nil, "everything is written")
         window.window.orderOut(nil)
@@ -139,7 +161,7 @@ final class Checks {
         expect(session.windows.count == 1 && again.tabs.map(\.title) == titles, "without the private one, with the same tabs")
         expect(again.tabs[0].isPinned && again.selected?.title == "Article", "the same one pinned, the same one selected")
         await until("its page wakes") { again.selected?.isReady == true }
-        await until("at the same place") { await number(again.selected, "return Math.round(scrollY)") > 2000 }
+        await until("at the same place") { abs(await number(again.selected, "return Math.round(scrollY)") - place) < 3 }
         expect(again.selected?.zoom == 1.1, "with the same zoom")
         expect(again.tabs[2].isAsleep, "the others sleep")
         await picture(again, "6-restored")
