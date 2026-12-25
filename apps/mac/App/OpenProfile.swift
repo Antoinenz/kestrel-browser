@@ -18,7 +18,7 @@ final class OpenProfile {
         core = storage.core(profile: info.id)
         store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
         icons = Icons(folder: folder.appending(path: "Icons/\(info.data)"))
-        pageKey = PageKey(profile: info.data)
+        pageKey = PageKey(file: folder.appending(path: "Keys/\(info.data)"))
         refillSpare(after: .milliseconds(500))
     }
 
@@ -28,7 +28,7 @@ final class OpenProfile {
         core = Core()
         store = .nonPersistent()
         icons = Icons(folder: nil)
-        pageKey = PageKey(profile: nil)
+        pageKey = PageKey(file: nil)
         refillSpare(after: .milliseconds(300))
     }
 
