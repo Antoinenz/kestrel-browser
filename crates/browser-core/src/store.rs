@@ -74,15 +74,15 @@ impl Store {
         db.pragma_update(None, "journal_mode", "wal")?;
         db.pragma_update(None, "synchronous", "normal")?;
         db.pragma_update(None, "foreign_keys", true)?;
-        let version: usize = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let version: u32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
         // A file from a newer app would lose data if this one wrote to it.
-        if version > STEPS.len() {
+        if version as usize > STEPS.len() {
             return Err(rusqlite::Error::InvalidQuery);
         }
-        for (i, step) in STEPS.iter().enumerate().skip(version) {
+        for (next, step) in (1u32..).zip(STEPS).skip(version as usize) {
             let change = db.transaction()?;
             change.execute_batch(step)?;
-            change.pragma_update(None, "user_version", i + 1)?;
+            change.pragma_update(None, "user_version", next)?;
             change.commit()?;
         }
         Ok(Self { db })
