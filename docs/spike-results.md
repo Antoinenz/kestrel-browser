@@ -73,7 +73,7 @@ Six ad and tracker scripts and one ordinary script were loaded into `example.com
 
 **Decision:** go. Both extensions work in our own app, so the from-scratch build continues with Spike 2.
 
-## Spike 2: window and instant new tab (2026-12-25, typing check still to run)
+## Spike 2: window and instant new tab (2026-12-25): passes
 
 **Method:** an AppKit window with a tab strip, address bar and native new tab page in [`spikes/02-new-tab`](../spikes/02-new-tab/), using the Rust core through UniFFI. Pages come from a small server inside the app, so the internet plays no part.
 
@@ -101,6 +101,81 @@ Six ad and tracker scripts and one ordinary script were loaded into `example.com
 
 A frame lasts 16.7 ms at 60 Hz. Copying the answer to Swift is not a concern.
 
-### Still to run
+### Typing straight after Cmd+T
 
-Whether anything typed right after Cmd+T is lost, with the page idle and with it busy, and whether handling browser shortcuts before the page helps. It needs the keyboard, so `check-typing-when-away.sh` waits until nobody is using the Mac.
+A real key press through the app's queue, with the app in front. "At once" puts Cmd+T and seven letters in the queue together; 60 ms apart is fast typing.
+
+| Page | Letters | macOS's own handling | Browser takes the shortcut first |
+| --- | --- | --- | --- |
+| Idle | at once | 0 of 20 complete, all went into the old page | **20 of 20** |
+| Idle | 60 ms apart | 20 of 20, ready after 12 ms (slowest 40) | 20 of 20, ready after 9 ms (slowest 14) |
+| Busy for 600 ms | at once | 0 of 10, all went into the old page, ready after 557 ms | **10 of 10**, ready after 13 ms |
+
+- **Decision:** the browser handles its own shortcuts before the page sees them. Left alone, macOS asks the page first and waits for its answer, so a busy page holds up the new tab and gets what was typed.
+- The new tab itself takes 6 ms and 11 ms with drawing, which is less than one frame. Most of it is giving the address field the focus.
+- Not run: the busy page with letters 60 ms apart.
+
+**Result:** passes.
+
+## Spike 3: sleeping tabs with pictures (2026-12-25): passes on test pages
+
+**Method:** [`spikes/03-sleeping-tabs`](../spikes/03-sleeping-tabs/), with Helium's Classic layout. A tab is put to sleep by saving `interactionState`, the scroll position and a picture, and dropping its web view. The app films its own window at 60 frames a second and compares every frame with the page. Test pages come from inside the app: an article, a heavy page (30,000 boxes), and an app that fetches its content late and scrolls inside a box.
+
+### No blank frames, once the picture always goes first
+
+8 switches for each page and case, 96 in total. First version: 2 blank frames, both from tabs that were **awake**. With the changes below: **0 blank and 0 wrong frames**.
+
+| Switching to | Picture on screen | Live: article | Live: heavy | Live: app |
+| --- | --- | --- | --- | --- |
+| A sleeping tab, no spare web view | about 25 ms | 170 ms | 321 ms | 478 ms |
+| A sleeping tab, with the spare | about 25 ms | **79 ms** | 251 ms | 410 ms |
+| A sleeping tab after 300 ms of pointer rest | about 25 ms | **already live** | **already live** | 85 ms |
+| An awake tab | about 25 to 33 ms | already live | already live | already live |
+
+What it took:
+- **Show the picture before anything else**, and send it to the screen before making or attaching a web view. Making a view keeps the app busy for about 60 ms (10 ms with the spare), and WebKit holds back the window's drawing while a page returns to it.
+- **Awake tabs need the picture too**, for a frame or two, until the page has painted.
+- **Convert the picture when it is taken**, not when it is shown. That cut sending it from about 25 ms to 5 ms.
+- **A page put behind the current one still paints.** WebKit counts it as visible, so a tab can wake completely before it is shown.
+- **Remove the picture when the page looks like it**: painted, at the old place, and similar in a 32 by 20 comparison, or loaded and no longer changing. A click or scroll removes it at once.
+
+### What a page keeps
+
+| | Kept? |
+| --- | --- |
+| History list, page scroll, text typed into forms | Yes, WebKit does this |
+| Scroll position inside a box, as most web apps use | Yes, with our own script |
+| Anything only in the page's scripts (an unsent chat message in some apps, a game) | **No.** The page starts again. Such tabs must be protected from sleep |
+
+The saved state is 1 to 35 KB. The spare's blank page does not end up in the history list.
+
+### Pictures
+
+| | Normal page | Heavy page |
+| --- | --- | --- |
+| Taking it (2468 x 1504) | 4 to 7 ms | 115 ms, without blocking the app |
+| Packed as JPEG | 290 to 510 KB, 8 to 14 ms to pack, 9 to 23 ms to unpack | 913 KB |
+| Packed as HEIC | 110 to 220 KB, 42 to 133 ms to pack, 20 to 110 ms to unpack | 415 KB |
+
+- They work while the page is hidden behind another, just after it leaves the window, and three seconds later (slower).
+- **WebGL and playing video are included.** The docs said otherwise.
+- Unpacked, a picture takes 14 MB. **Decision:** keep the last few unpacked, the rest as JPEG, and unpack on hover.
+
+### Six real sites, over the internet, twice
+
+| Site | Live after | Back at the same place |
+| --- | --- | --- |
+| Wikipedia | 0.5 s | yes |
+| MDN | 0.3 to 1.0 s | yes |
+| GitHub | 0.5 s | yes |
+| BBC News | 0.7 to 1.3 s | yes |
+| DuckDuckGo results | 1.2 s | yes |
+| YouTube | 1.9 to 2.0 s | yes |
+
+At first GitHub and YouTube came back at the top, because they scroll there themselves once their scripts start. The old place is now held until three seconds after loading or until the reader does something.
+
+### Still open
+
+- Holding the old place was added after that filming. Filming again was cut short when the display went to sleep: no blank frames in the part that ran, but the article page moved by about 40 points during it, cause not known yet.
+- A tab that has been in the background for many minutes (Spike 4).
+- Sites that need a login, and pages with something half typed that WebKit does not restore.

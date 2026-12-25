@@ -44,7 +44,7 @@ Resolved answers to the "verify" items in docs 00-10. Source: [`reports/Kestrel 
 
 | Finding | Status | Source |
 |---|---|---|
-| `takeSnapshot` on macOS is a software paint in the web process: works occluded, ignores `afterScreenUpdates`, **omits WebGL and video** (code comment) | Confirmed (in `main`) | [WKWebView.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm), [bug 161450](https://bugs.webkit.org/show_bug.cgi?id=161450) |
+| `takeSnapshot` on macOS is a software paint in the web process: works occluded, ignores `afterScreenUpdates`, omits WebGL and video (code comment) | Confirmed in `main`, but on macOS 27.0.1 both WebGL and video **are** included ([Spike 3](spike-results.md)) | [WKWebView.mm](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm), [bug 161450](https://bugs.webkit.org/show_bug.cgi?id=161450) |
 | A window-less view returns a good snapshot on shipping macOS | Unknown (one forum report says blank for complex content) | Spike 3 |
 | DuckDuckGo snapshots: width-only, 0.1 s after load (1 s Duck Player), skips loading tabs and unchanged URL/size/interaction, TIFF per tab UUID. Its width is too small for a wake overlay | Confirmed | [WebViewSnapshotRenderer.swift](https://github.com/duckduckgo/apple-browsers/blob/main/macOS/DuckDuckGo/TabPreview/Model/WebViewSnapshotRenderer.swift) |
 | `interactionState` (macOS 12+) serialises back-forward list, current page, scroll, form data as opaque `Data`; DuckDuckGo (`UnloadedTab`) and Firefox iOS (`TabSessionStore`) persist and restore it | Confirmed | [WKWebView.h](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/API/Cocoa/WKWebView.h) |

@@ -31,25 +31,25 @@ This alone removes "tab slept 5 minutes after I opened it."
 ### 2. Snapshot: always have something to show
 
 - **When to capture:** at the moment the user switches away (view still visible and in a window), plus a throttled refresh (e.g. on load finish and on scroll-stop) for the active tab.
-  - `takeSnapshot` is a software paint on macOS and ignores `afterScreenUpdates`, but it **omits WebGL and video**. Whether a window-less view gives a good image on shipping macOS is unknown, so capture before hiding and treat nil/blank/near-uniform results as "keep the previous snapshot".
+  - `takeSnapshot` is a software paint on macOS and ignores `afterScreenUpdates`, and on macOS 27 it includes WebGL and video. It also works behind another page and just after the view has left the window ([measured](spike-results.md)). Treat nil results as "keep the previous snapshot".
 - **How:** `WKWebView.takeSnapshot(with:completionHandler:)`. Use a configuration with `rect` = visible bounds; `afterScreenUpdates` has no effect on macOS.
-- **Storage:** hold the most recent snapshots in memory (small LRU), persist JPEG/HEIC to disk (e.g. in Application Support) keyed by tab id. Retina snapshots are a few MB uncompressed; compress on disk and decode lazily.
+- **Storage:** keep the last few in memory as `IOSurface`s, converted when taken (14 MB each, sent to the screen in 5 ms instead of 25). Pack the rest as JPEG (about 0.5 MB; HEIC is half the size but several times slower) and unpack on hover.
 - **Dimensions:** snapshot at the window's content size. If the window is resized before wake, scale/letterbox the snapshot and fade as soon as live content is ready.
 
 ### 3. Seamless wake
 
 On tab switch to a sleeping/backgrounded tab:
 
-1. **Same frame:** show the snapshot in `ContentContainer`. No blank state is ever visible.
-2. Recreate the `WKWebView` (from a spare only if Spike 2 justifies one) and restore `interactionState` (back/forward + scroll; this reloads the page, so SPA heap state is lost). If that fails, reload the saved URL.
-3. When the new web view reports it has painted, swap the live view in. Public signals are only `didCommit` and `didFinish` (DuckDuckGo uses `didFinish` plus a delay); `underPageBackgroundColor` reduces white flash. A private rendering-progress SPI exists and may be used behind a flag in the isolated `WebKitSPI` package; a `requestAnimationFrame` probe is an experiment (Spike 6). Prefer an instant swap or a very short cross-fade.
-4. Until swapped, the snapshot is **non-interactive**. Clicks on it do nothing, or optionally show a tiny "waking" cue. Do not attempt click replay at first (risky: wrong element, side effects).
+1. **First:** show the snapshot and flush it to the screen before touching any web view, also for a tab that is awake. No blank state is ever visible.
+2. Take the spare web view and restore `interactionState` (history, scroll and form text; this reloads the page, so anything only in its scripts is lost). If that fails, reload the saved URL. Hold the old scroll position until the page settles, because some sites scroll to the top themselves.
+3. When the new web view reports it has painted, swap the live view in. Public signals are only `didCommit` and `didFinish` (DuckDuckGo uses `didFinish` plus a delay); `underPageBackgroundColor` reduces white flash. Two `requestAnimationFrame` calls after the page is back at its place, then a comparison with the snapshot, gave no blank frames in Spike 3. Swap instantly.
+4. Until swapped, the snapshot is **non-interactive**. The first click or scroll on it shows the live page at once, if it has painted. Do not attempt click replay at first (risky: wrong element, side effects).
 
 ### Pre-wake (the part that hides the latency)
 
 Start step 2 **before** the user finishes the switch:
 
-- **Hover:** begin waking a tab when the pointer dwells on its tab-strip item (e.g. 80-150 ms dwell, tune).
+- **Hover:** begin waking a tab when the pointer rests on it for 100 ms. The page wakes *behind* the current one, where WebKit still paints it, so it is usually live before the click.
 - **Predictive switching:** on `Ctrl+Tab` / `Cmd+Option+Arrow`, wake the next tab in MRU/adjacent order as soon as the shortcut starts.
 - **Prefetch neighbours:** keep the previous tab (the "A-B-A" toggle) warm longer than other tabs.
 - Wake work should be low priority and cancellable (if the user moves on, drop it).
@@ -70,10 +70,10 @@ Throttling of non-visible web views (timers, rendering) is expected; keep inacti
 - Count of blank frames observed (target: zero).
 - RAM per live tab vs. sleeping tab; number of sleeps per hour (to check the policy is not too eager).
 
-## Open questions (verify in spike)
+## Open questions
 
-- Does snapshotting a tab that is not currently on screen work reliably?
-- What is the cost (time, memory) of `takeSnapshot` on heavy pages?
-- Best "first paint" signal to swap on without a flash.
-- Do media/audio sessions survive or need explicit protection against sleeping?
-- Does restoring `interactionState` restore scroll position reliably, including for SPAs?
+Spike 3 answered the ones about snapshots, paint and scrolling ([results](spike-results.md)). Left for Spike 4:
+
+- What happens to a page that has been in the background for many minutes?
+- Do media and audio sessions survive, or need explicit protection against sleeping?
+- How to notice unsaved work that WebKit does not restore, so the tab is protected?
