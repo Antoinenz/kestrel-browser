@@ -1,0 +1,2 @@
+// The version of the app. To release: change it, add a section to CHANGELOG.md, commit, and push a tag such as v0.1.0.
+MARKETING_VERSION = 0.1.0

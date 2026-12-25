@@ -11,8 +11,6 @@ configFiles:
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SWIFT_INCLUDE_PATHS: $(SRCROOT)/Core/Generated
     ARCHS: arm64
@@ -52,6 +50,8 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSFileQuarantineEnabled: true
+        UpdateFeed: $(UPDATE_FEED)
+        UpdateKey: $(UPDATE_KEY)
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Websites you allow can use the camera.
@@ -67,7 +67,7 @@ targets:
             LSItemContentTypes: [public.html, public.xhtml]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.antoinenz.browser
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
         PRODUCT_NAME: $(APP_NAME)
         PRODUCT_MODULE_NAME: Browser
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
