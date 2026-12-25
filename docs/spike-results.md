@@ -211,9 +211,28 @@ At first GitHub and YouTube came back at the top, because they scroll there them
 
 With four tabs at "critical": the large one (43 MB, left 20 minutes ago), then the small old one (12 MB, 25 minutes), then the recent one (68 MB, 1 minute), 11 ms in all. The tab with typed text stayed awake, although it was the oldest. At "normal" and at "warning" nothing slept, because the tabs used little memory.
 
-**"Warning" means little on an 8 GB Mac.** In LOGMINUTES minutes of ordinary use with builds running, macOS reported "warning" LOGWARN of the time and "critical" never. **Decision:** at "warning" only tabs older than 10 minutes sleep, and only when all tabs together use more than a quarter of the memory. At "critical" every unprotected tab older than 30 s does.
+**"Warning" means little on an 8 GB Mac.** In 60 minutes of ordinary use with builds running, macOS reported "warning" 85% of the time and "critical" never. **Decision:** at "warning" only tabs older than 10 minutes sleep, and only when all tabs together use more than a quarter of the memory. At "critical" every unprotected tab older than 30 s does.
 
-BACKGROUND
+### Real sites left alone for 30 minutes
+
+Wikipedia, GitHub, BBC News, YouTube and The Guardian, with no tab put to sleep by us and macOS at "warning" for most of the time.
+
+| | Left just now | After 5 minutes | After 30 minutes |
+| --- | --- | --- | --- |
+| Memory of the five together | 1,313 MB | 929 MB | 908 MB |
+| Processor use | not measured | not measured, but memory stopped changing after 4 minutes | **none** in 20 seconds: WebKit has suspended them |
+| Process still the same, scripts still running | yes | yes | **yes, all five** |
+
+- **On return** the picture is there at once and the page answers after 0.3 to 0.8 s, probably because macOS has to fetch its memory back from swap first. Filmed after 7 minutes, with all five suspended: something to see after 42 to 138 ms, **0 of 159 frames blank**. (After the 30 minutes the filming was not exact enough to count.)
+- **So WebKit does not throw pages away by itself here.** Sleeping is our decision, and worth it only for the memory: 61, 119, 172, 282 and 83 MB came back, against 0.3 to 0.7 MB for a packed picture and a few KB of state.
+- YouTube's process took 11 to 20 s to end after its tab was closed; the others took less than 5 s.
+- Not done: the same in Safari, and more than five sites.
+
+### The keychain dialog
+
+When a page stores an encryption key (BBC and YouTube do), WebKit protects it with a key of the app, which it keeps in the keychain. An ad-hoc signed app counts as a different app after every build, so macOS asks for the user's password and the page hangs until then. In the spikes the app now supplies that key itself (`_webCryptoMasterKeyForWebView`, private).
+
+**Decision for the real app:** keep the key in the keychain, and sign every build with one stable certificate, as Fidget and Stems do.
 
 ## Spike 6: when has a page painted? (2026-12-25): answered by Spike 3
 
