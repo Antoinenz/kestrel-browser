@@ -46,6 +46,7 @@ import WebKit
         controller.didOpenTab(page)
         return page
     }
+    func forgetPages() { pages = [] }
     func close() {
         for p in pages { controller.didCloseTab(p); p.close() }
         pages = []
@@ -130,4 +131,101 @@ import WebKit
         print("\nextension files:")
         for f in Disk.all() where f.path.contains("Extension") { print("  \(Disk.short(f.path)) \(f.size / 1024) KB") }
     }
+
+    // MARK: What a second copy costs
+
+    /// Each run opens one page in A and one in B and differs only in which of them has uBlock Origin Lite.
+    static func checkUBOL() async {
+        for (title, profiles) in [("first time in both at once", "fresh-ab"), ("first time ever, in A only", "fresh-a"), ("first time in B, A done before", "b")] {
+            print("\n\(title)")
+            _ = await Relaunch.step("ubol", profiles)
+        }
+        for run in 1...3 {
+            for profiles in ["-", "a", "ab"] {
+                print("\nlater start \(run), in: \(profiles)")
+                _ = await Relaunch.step("ubol", profiles)
+            }
+        }
+        for id in [Profile.a, Profile.b] {
+            let files = Disk.files(Disk.extensions(id))
+            print("\non disk: \(files.map(\.size).reduce(0, +) / 1_048_576) MB"); files.sorted { $0.size > $1.size }.prefix(3).forEach { print("  \(Disk.short($0.path)) \($0.size / 1024) KB") }
+        }
+    }
+
+    static func ubol(_ args: [String]) async {
+        if args[0].hasPrefix("fresh") { await Profile.reset() }
+        let launched = now()
+        let hosts = [("a", ExtensionHost(Profile.a)), ("b", ExtensionHost(Profile.b))]
+        var waiting: [(String, Page, Double)] = []
+        for (name, host) in hosts {
+            let page = host.page()
+            let start = now()
+            if args[0].hasSuffix(name) || args[0].hasSuffix("ab") {
+                do { try host.load(try await ExtensionHost.read(ExtensionHost.ubol), id: ExtensionHost.ubol.1) } catch { print("  failed: \(error)") }
+                print(String(format: "  %@: loaded in %.0f ms", name, now() - start))
+                waiting.append((name, page, start))
+            }
+        }
+        for (_, host) in hosts { await host.pages[0].navigate { $0.load(URLRequest(url: URL(string: "https://example.com")!)) } }
+        while !waiting.isEmpty {
+            for (i, (name, page, start)) in waiting.enumerated().reversed() {
+                if await advert(page) == "blocked" { print(String(format: "  %@: blocking after %.0f ms", name, now() - start)); waiting.remove(at: i) }
+            }
+            await wait(30)
+        }
+        var results: [String] = []
+        for (name, host) in hosts { results.append("\(name) \(await advert(host.pages[0]))") }
+        print("  advert script: \(results.joined(separator: ", "))")
+        // uBlock Origin Lite goes on working after blocking begins. Quitting during that leaves its work undone.
+        if !args[0].hasSuffix("-") {
+            var last = rules(), since = now()
+            while now() - since < 10_000 { await wait(500); let seen = rules(); if seen != last { last = seen; since = now() } }
+            print(String(format: "  rule files stop changing after %.1f s", (since - launched) / 1000))
+        } else { await wait(10_000) }
+        print("  \(Processes.line())")
+    }
+    private static func rules() -> [String] {
+        [Profile.a, Profile.b].flatMap { Disk.files(Disk.extensions($0)) }.filter { $0.path.contains("ContentRuleList") }.map { "\($0.path) \($0.size)" }.sorted()
+    }
+    private static func advert(_ page: Page) async -> String {
+        await page.js("""
+        return await new Promise(done => {
+          const s = document.createElement('script');
+          s.onload = () => done('loaded'); s.onerror = () => done('blocked');
+          s.src = 'https://connect.facebook.net/en_US/fbevents.js?' + Math.random(); document.head.append(s);
+        })
+        """) as? String ?? "-"
+    }
+
+    /// Proton Pass in two profiles, without signing in. Prints the names of its native messages, never their content.
+    static func checkProton() async {
+        await Profile.reset()
+        for (name, id) in [("A", Profile.a), ("B", Profile.b)] {
+            let host = ExtensionHost(id)
+            hosts.append(host)
+            do {
+                let context = try host.load(try await ExtensionHost.read(ExtensionHost.proton), id: ExtensionHost.proton.1)
+                let start = now()
+                try await context.loadBackgroundContent()
+                print(String(format: "%@: background started in %.0f ms", name, now() - start))
+            } catch { print("\(name) failed: \(error)") }
+        }
+        await wait(6000)
+        for (name, host) in zip(["A", "B"], hosts) {
+            let page = host.page()
+            await page.navigate { $0.load(URLRequest(url: URL(string: "https://account.proton.me/login")!)) }
+            await wait(3000)
+            let reply = await page.js("""
+            const api = globalThis.browser ?? globalThis.chrome;
+            if (!api?.runtime?.sendMessage) return 'no runtime.sendMessage in the page';
+            const r = await api.runtime.sendMessage(id, {type: 'pass-installed'});
+            return 'type ' + r?.type;
+            """, ["id": ExtensionHost.proton.1])
+            let context = host.controller.extensionContexts.first
+            print("\(name): \(context?.errors.count ?? -1) errors, account.proton.me gets a reply: \(reply ?? "-"), native messages: \(host.messages)")
+        }
+        print(Processes.line())
+        for h in hosts { h.close() }
+    }
+    private static var hosts: [ExtensionHost] = []
 }

@@ -96,7 +96,7 @@ enum Profile {
     func window(for context: WKWebExtensionContext) -> (any WKWebExtensionWindow)? { host }
 }
 
-/// WebKit's helper processes that belong to this app.
+/// WebKit's helper processes that belong to this app. Only right in a step, see `Relaunch`.
 enum Processes {
     struct One { let kind: String, pid: pid_t, mb: Double }
 
@@ -114,18 +114,18 @@ enum Processes {
     static func ours() -> [One] {
         var pids = [pid_t](repeating: 0, count: 8192)
         let n = Int(proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size)))
-        let me = getpid(), boss = responsible?(me)
+        let me = getpid()
         return pids.prefix(n).compactMap { pid in
             var path = [CChar](repeating: 0, count: 4096)
             guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
             let name = (String(cString: path) as NSString).lastPathComponent
-            guard name.hasPrefix("com.apple.WebKit."), let owner = responsible?(pid), owner == me || owner == boss else { return nil }
+            guard name.hasPrefix("com.apple.WebKit."), responsible?(pid) == me else { return nil }
             return One(kind: String(name.dropFirst("com.apple.WebKit.".count)), pid: pid, mb: footprint(pid))
         }.sorted { ($0.kind, $0.pid) < ($1.kind, $1.pid) }
     }
+    static func sum() -> Double { ours().map(\.mb).reduce(footprint(getpid()), +) }
     static func line() -> String {
-        let all = ours()
-        return all.map { String(format: "%@ %.0f", $0.kind, $0.mb) }.joined(separator: ", ") + String(format: "; app %.0f MB", footprint(getpid()))
+        ours().map { String(format: "%@ %.0f", $0.kind, $0.mb) }.joined(separator: ", ") + String(format: "; app %.0f; together %.0f MB", footprint(getpid()), sum())
     }
 }
 
@@ -170,17 +170,35 @@ enum Disk {
 
 /// Starts this app again for one step, so that nothing is left in memory from the step before.
 enum Relaunch {
+    private typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+
     static func step(_ arguments: String..., quiet: Bool = false) async -> String {
-        let p = Process(), pipe = Pipe()
-        p.executableURL = Bundle.main.executableURL
-        p.arguments = ["--step"] + arguments
-        p.standardOutput = pipe
-        let output = await withCheckedContinuation { done in
-            // Not `waitUntilExit`: on the main thread it sometimes never returned.
-            p.terminationHandler = { _ in done.resume(returning: String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)) }
-            try! p.run()
-        }
+        let output = await Task.detached { spawn(["--step"] + arguments) }.value
         if !quiet { print(output, terminator: "") }
         return output.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// The new app answers for its own WebKit processes. Otherwise macOS counts them as belonging to the terminal
+    /// or whatever else started it, together with those of other apps.
+    private static func spawn(_ arguments: [String]) -> String {
+        let path = Bundle.main.executablePath!
+        var attributes: posix_spawnattr_t?, actions: posix_spawn_file_actions_t?, pid = pid_t(0)
+        posix_spawnattr_init(&attributes)
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawnattr_destroy(&attributes); posix_spawn_file_actions_destroy(&actions) }
+        if let disclaim = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") {
+            _ = unsafeBitCast(disclaim, to: Disclaim.self)(&attributes, 1)
+        }
+        let pipe = Pipe()
+        posix_spawn_file_actions_adddup2(&actions, pipe.fileHandleForWriting.fileDescriptor, 1)
+        posix_spawn_file_actions_addclose(&actions, pipe.fileHandleForReading.fileDescriptor)
+        var argv = ([path] + arguments).map { strdup($0) } + [nil]
+        defer { argv.forEach { free($0) } }
+        guard posix_spawn(&pid, path, &actions, &attributes, &argv, environ) == 0 else { return "could not start" }
+        try? pipe.fileHandleForWriting.close()
+        let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+        return status & 0x7f == 0 ? output : output + "  crashed or killed, signal \(status & 0x7f)\n"
     }
 }

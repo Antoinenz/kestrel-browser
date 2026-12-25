@@ -4,8 +4,10 @@ import WebKit
 @main struct Main {
     @MainActor static func main() {
         setvbuf(stdout, nil, _IOLBF, 0)
-        // AppKit swallows exceptions, which would leave a check waiting for ever.
-        UserDefaults.standard.register(defaults: ["NSApplicationCrashOnExceptions": true])
+        UserDefaults.standard.register(defaults: [
+            "NSApplicationCrashOnExceptions": true,   // AppKit swallows them, which would leave a check waiting for ever
+            "ApplePersistenceIgnoreState": true,      // no question about reopening windows after a crash
+        ])
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
@@ -31,11 +33,22 @@ import WebKit
         "--check-isolation": Isolation.check,
         "--check-relaunch": Persistence.check,
         "--check-extensions": Extensions.check,
+        "--check-ubol": Extensions.checkUBOL,
+        "--check-proton": Extensions.checkProton,
+        "--check-private": Lifecycle.checkPrivate,
+        "--check-teardown": Lifecycle.checkTeardown,
+        "--check-first-call": Lifecycle.checkFirstCall,
+        "--check-cost": Lifecycle.checkCost,
+        "--check-cache": Cache.check,
+        "--check-cache-limit": Cache.checkLimit,
         "--clean": Cleaning.clean,
     ]
     /// Run in a process of their own by the checks above.
     let steps: [String: @MainActor ([String]) async -> Void] = [
-        "write": Persistence.write, "read": Persistence.read,
+        "write": Persistence.write, "read": Persistence.read, "ubol": Extensions.ubol, "private": Lifecycle.privateStep,
+        "remove-first": Lifecycle.removeFirst, "list-first": Lifecycle.listFirst, "touch-first": Lifecycle.touchFirst, "teardown": Lifecycle.teardown, "release": Lifecycle.release,
+        "first-view": Lifecycle.firstView, "views": Lifecycle.views, "spares": Lifecycle.spares,
+        "cache-write": Cache.write, "cache-read": Cache.read, "cache-worker": Cache.worker, "fill": Cache.fill, "still-there": Cache.stillThere,
     ]
 }
 
