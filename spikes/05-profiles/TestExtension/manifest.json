@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Probe",
+  "version": "1.0",
+  "permissions": ["storage", "cookies", "declarativeNetRequest"],
+  "host_permissions": ["*://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [{ "matches": ["*://*/*"], "js": ["content.js"], "run_at": "document_start" }],
+  "declarative_net_request": { "rule_resources": [{ "id": "block", "enabled": true, "path": "rules.json" }] }
+}
