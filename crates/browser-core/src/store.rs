@@ -1,4 +1,4 @@
-//! What stays on disk: history and open windows. One SQLite file for all profiles.
+//! What stays on disk: profiles, history and open windows. One SQLite file for all profiles.
 
 use crate::history::Page;
 use rusqlite::{Connection, OptionalExtension, Result, params};
@@ -6,6 +6,11 @@ use std::path::Path;
 
 /// Each step takes the file from one version to the next. Never change one that has been released, only add.
 const STEPS: &[&str] = &["
+    CREATE TABLE profile (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        data TEXT NOT NULL UNIQUE
+    );
     CREATE TABLE page (
         profile INTEGER NOT NULL,
         url TEXT NOT NULL,
@@ -34,6 +39,14 @@ const STEPS: &[&str] = &["
         data BLOB NOT NULL
     );
 "];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Profile {
+    pub id: i64,
+    pub name: String,
+    /// What the web engine calls this profile's cookies and site data. Never changes.
+    pub data: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedWindow {
@@ -88,6 +101,19 @@ impl Store {
         Ok(Self { db })
     }
 
+    // MARK: Profiles
+
+    pub fn profiles(&self) -> Result<Vec<Profile>> {
+        let mut query = self.db.prepare("SELECT id, name, data FROM profile ORDER BY id")?;
+        let profiles = query.query_map([], |r| Ok(Profile { id: r.get(0)?, name: r.get(1)?, data: r.get(2)? }))?;
+        profiles.collect()
+    }
+
+    pub fn add_profile(&self, name: &str, data: &str) -> Result<Profile> {
+        self.db.execute("INSERT INTO profile (name, data) VALUES (?, ?)", [name, data])?;
+        Ok(Profile { id: self.db.last_insert_rowid(), name: name.to_owned(), data: data.to_owned() })
+    }
+
     // MARK: History
 
     pub fn pages(&self, profile: i64) -> Result<Vec<Page>> {
@@ -98,12 +124,14 @@ impl Store {
         pages.collect()
     }
 
-    pub fn save_page(&self, profile: i64, page: &Page) -> Result<()> {
+    /// Counts one visit. An empty title leaves the old one.
+    pub fn visit(&self, profile: i64, url: &str, title: &str, now: i64) -> Result<()> {
         self.db
             .prepare_cached(
-                "INSERT OR REPLACE INTO page (profile, url, title, visits, last_visit) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO page (profile, url, title, visits, last_visit) VALUES (?1, ?2, ?3, 1, ?4)
+                 ON CONFLICT DO UPDATE SET visits = visits + 1, last_visit = ?4, title = iif(?3 = '', title, ?3)",
             )?
-            .execute(params![profile, page.url, page.title, page.visits, page.last_visit])?;
+            .execute(params![profile, url, title, now])?;
         Ok(())
     }
 
@@ -194,10 +222,6 @@ impl Store {
 mod tests {
     use super::*;
 
-    fn page(url: &str, last_visit: i64) -> Page {
-        Page { url: url.into(), title: "Māori kite".into(), visits: 3, last_visit }
-    }
-
     fn tab(id: i64) -> SavedTab {
         SavedTab {
             id,
@@ -215,21 +239,36 @@ mod tests {
     #[test]
     fn pages_come_back_for_their_own_profile() {
         let store = Store::in_memory().unwrap();
-        store.save_page(1, &page("https://a.nz/", 10)).unwrap();
-        store.save_page(1, &page("https://a.nz/", 20)).unwrap();
-        store.save_page(2, &page("https://b.nz/", 30)).unwrap();
-        assert_eq!(store.pages(1).unwrap(), [page("https://a.nz/", 20)]);
-        assert_eq!(store.pages(2).unwrap(), [page("https://b.nz/", 30)]);
+        store.visit(1, "https://a.nz/", "Māori kite", 10).unwrap();
+        store.visit(1, "https://a.nz/", "", 20).unwrap();
+        store.visit(2, "https://a.nz/", "Other", 30).unwrap();
+        let page = |title: &str, visits, last_visit| Page {
+            url: "https://a.nz/".into(),
+            title: title.into(),
+            visits,
+            last_visit,
+        };
+        assert_eq!(store.pages(1).unwrap(), [page("Māori kite", 2, 20)]);
+        assert_eq!(store.pages(2).unwrap(), [page("Other", 1, 30)]);
         assert!(store.pages(3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn profiles_keep_their_data_apart() {
+        let store = Store::in_memory().unwrap();
+        let one = store.add_profile("Home", "a").unwrap();
+        let two = store.add_profile("Home", "b").unwrap();
+        assert_eq!(store.profiles().unwrap(), [one, two]);
+        assert!(store.add_profile("Work", "a").is_err());
     }
 
     #[test]
     fn a_stretch_of_time_can_be_forgotten() {
         let store = Store::in_memory().unwrap();
         for (url, time) in [("a", 10), ("b", 20), ("c", 30)] {
-            store.save_page(1, &page(url, time)).unwrap();
+            store.visit(1, url, "", time).unwrap();
         }
-        store.save_page(2, &page("a", 20)).unwrap();
+        store.visit(2, "a", "", 20).unwrap();
         assert_eq!(store.forget_pages(1, 20, 30).unwrap(), 1);
         assert_eq!(store.pages(1).unwrap().len(), 2);
         assert_eq!(store.pages(2).unwrap().len(), 1);
@@ -281,7 +320,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("browser-store-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let file = folder.join("browser.db");
-        Store::open(&file).unwrap().save_page(1, &page("a", 1)).unwrap();
+        Store::open(&file).unwrap().visit(1, "a", "", 1).unwrap();
         let store = Store::open(&file).unwrap();
         assert_eq!(store.pages(1).unwrap().len(), 1);
         store.db.pragma_update(None, "user_version", 99).unwrap();

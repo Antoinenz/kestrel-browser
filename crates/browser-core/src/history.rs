@@ -1,4 +1,4 @@
-//! Visited pages and how they rank against typed text. In memory for now; storage comes later.
+//! Visited pages and how they rank against typed text. All in memory, filled from the store at start.
 
 use crate::text::fold;
 use memchr::memmem::Finder;
@@ -44,13 +44,33 @@ impl History {
             }
             return;
         }
-        self.by_url.insert(url.to_owned(), self.entries.len());
+        self.add(Page { url: url.to_owned(), title: title.to_owned(), visits: 1, last_visit: now });
+    }
+
+    /// Adds what was stored to what has been visited since.
+    pub fn add(&mut self, page: Page) {
+        if let Some(&i) = self.by_url.get(&page.url) {
+            let entry = &mut self.entries[i];
+            entry.page.visits += page.visits;
+            entry.weight = weight(entry.page.visits);
+            entry.page.last_visit = entry.page.last_visit.max(page.last_visit);
+            if entry.page.title.is_empty() {
+                entry.title = fold(&page.title);
+                entry.page.title = page.title;
+            }
+            return;
+        }
+        self.by_url.insert(page.url.clone(), self.entries.len());
         self.entries.push(Entry {
-            address: typed_form(url),
-            title: fold(title),
-            weight: weight(1),
-            page: Page { url: url.to_owned(), title: title.to_owned(), visits: 1, last_visit: now },
+            address: typed_form(&page.url),
+            title: fold(&page.title),
+            weight: weight(page.visits),
+            page,
         });
+    }
+
+    pub fn into_pages(self) -> impl Iterator<Item = Page> {
+        self.entries.into_iter().map(|e| e.page)
     }
 
     pub fn len(&self) -> usize {
@@ -135,6 +155,22 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn stored_pages_join_those_visited_since() {
+        let page = |url: &str, title: &str, visits, last_visit| Page {
+            url: url.into(),
+            title: title.into(),
+            visits,
+            last_visit,
+        };
+        let mut h = History::default();
+        h.record("https://a.nz/", "", 50);
+        h.add(page("https://a.nz/", "Kite", 3, 40));
+        h.add(page("https://b.nz/", "Hawk", 1, 10));
+        assert_eq!(h.suggest("kite", 5, 60), [page("https://a.nz/", "Kite", 4, 50)]);
+        assert_eq!(h.into_pages().count(), 2);
+    }
 
     fn history(pages: &[(&str, &str, u32, i64)]) -> History {
         let mut h = History::default();

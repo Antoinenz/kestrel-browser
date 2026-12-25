@@ -39,6 +39,15 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    /// The tabs of a window that was saved.
+    pub fn restore(saved: impl IntoIterator<Item = (u64, String, String, bool)>, selected: Option<u64>) -> Self {
+        let mut list: Vec<Tab> =
+            saved.into_iter().map(|(id, url, title, pinned)| Tab { id, url, title, pinned, opener: None }).collect();
+        list.sort_by_key(|t| !t.pinned);
+        let index = selected.and_then(|id| list.iter().position(|t| t.id == id)).unwrap_or(0);
+        Self { list, selected: index, closed: Vec::new() }
+    }
+
     pub fn list(&self) -> &[Tab] {
         &self.list
     }
@@ -295,6 +304,14 @@ mod tests {
             t.close(id);
         }
         assert_eq!((0..100).filter_map(|_| t.reopen()).count(), REMEMBERED);
+    }
+
+    #[test]
+    fn a_saved_window_comes_back() {
+        let saved = [(4, false), (2, true), (9, false)].map(|(id, pinned)| (id, "a".into(), "b".into(), pinned));
+        check(&Tabs::restore(saved.clone(), Some(9)), &[2, 4, 9], 9);
+        check(&Tabs::restore(saved, Some(5)), &[2, 4, 9], 2);
+        assert!(Tabs::restore([], Some(1)).selected().is_none());
     }
 
     #[test]

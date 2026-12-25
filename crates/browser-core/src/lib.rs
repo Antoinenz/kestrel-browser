@@ -2,6 +2,7 @@
 //! fetching, this crate decides what to fetch and what the answer means.
 
 pub mod bangs;
+pub mod disk;
 pub mod history;
 pub mod omnibox;
 pub mod search;
