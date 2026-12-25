@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Starts by itself after a crash, without a question from macOS
+
 ## 0.2.0
 
 - Extensions made for Safari, such as Proton Pass and uBlock Origin Lite. Turn them on under Settings > Extensions
