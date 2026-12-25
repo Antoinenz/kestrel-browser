@@ -52,6 +52,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
             if selected.isReady { area.uncover() } else { selected.hurry() }
         }
         session.downloads.onChange[id] = { [weak self] in self?.bar.updateDownloads() }
+        session.updater?.onChange[id] = { [weak self] in self?.bar.showUpdate() }
 
         let now = Date.now.timeIntervalSince1970
         for tab in saved?.tabs ?? [] {
@@ -311,6 +312,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     func windowWillClose(_ notification: Notification) {
         saving?.cancel()
         session.downloads.onChange[id] = nil
+        session.updater?.onChange[id] = nil
         for tab in all.values { tab.drop() }
         (all, tabs, selected) = ([:], [], nil)
         session.closed(self)

@@ -6,6 +6,8 @@ enum MainMenu {
         let services = NSMenu()
         let app = menu(name, [
             item(String(localized: "About \(name)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
+            item(String(localized: "Check for Updates…"), #selector(AppDelegate.checkForUpdates)),
+            item(String(localized: "Update Automatically"), #selector(AppDelegate.toggleAutomaticUpdates)),
             .separator(),
             item(String(localized: "Make This the Default Browser…"), #selector(AppDelegate.makeDefault)),
             .separator(),

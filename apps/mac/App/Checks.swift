@@ -17,21 +17,10 @@ final class Checks {
     static func start(_ name: String) {
         setvbuf(stdout, nil, _IOLBF, 0)
         Task {
-            if name == "--check-key" { return await checkKey() }
             let checks = await Checks()
-            await checks.run()
+            if name == "--check-update" { await checks.update() } else { await checks.run() }
             exit(checks.failures == 0 ? 0 : 1)
         }
-    }
-
-    /// Run it, change something, build and run it again: the key must be the same, and macOS must not ask for a password.
-    /// `--check-key forget` removes it.
-    private static func checkKey() async {
-        if CommandLine.arguments.contains("forget") { await PageKey(profile: "check").forget() } else {
-            let key = await PageKey(profile: "check").value
-            print(key.map { "key \($0.hashValueForCheck)" } ?? "no key at all")
-        }
-        exit(0)
     }
 
     private init() async {
@@ -169,6 +158,12 @@ final class Checks {
         window.window.makeFirstResponder(first.webView)
         expect(window.omnibox.list.isHidden && window.omnibox.field.stringValue == "127.0.0.1", "which go away with the focus")
 
+        // Keys that pages keep
+        let keys = folder.appending(path: "Keys/check")
+        let key = await PageKey(file: keys).value, same = await PageKey(file: keys).value, other = await PageKey(file: nil).value
+        expect(key?.count == 16 && key == same && key != other, "a profile keeps its key")
+        expect((try? FileManager.default.attributesOfItem(atPath: keys.path)[.posixPermissions] as? Int) == 0o600, "which only this user can read")
+
         // Private
         var hidden = session.newWindow(isPrivate: true)
         hidden.go(to: site.appending(path: "article"))
@@ -201,6 +196,92 @@ final class Checks {
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
+    // MARK: Updates
+
+    /// Updates a copy of this app from the test site, and tries to fool it.
+    private func update() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = FileManager.default, maker = Curve25519.Signing.PrivateKey(), stranger = Curve25519.Signing.PrivateKey()
+        let app = folder.appending(path: "Installed/Browser.app"), current = Updater.info(Bundle.main.bundleURL)["CFBundleShortVersionString"] as! String
+        try! files.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! files.copyItem(at: Bundle.main.bundleURL, to: app)
+
+        /// Puts a version on the test site.
+        func publish(_ version: String, inside: String? = nil, id: String? = nil, minimum: String = "15.4", signedBy key: Curve25519.Signing.PrivateKey, damaged: Bool = false) {
+            let new = folder.appending(path: "New/Browser.app"), zip = folder.appending(path: "new.zip")
+            try? files.removeItem(at: new.deletingLastPathComponent())
+            try! files.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! files.copyItem(at: Bundle.main.bundleURL, to: new)
+            var info = Updater.info(new)
+            info["CFBundleShortVersionString"] = inside ?? version
+            if let id { info["CFBundleIdentifier"] = id }
+            try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: new.appending(path: "Contents/Info.plist"))
+            tool("/usr/bin/codesign", "--force", "-s", "-", new.path)
+            try? files.removeItem(at: zip)
+            tool("/usr/bin/ditto", "-c", "-k", "--keepParent", new.path, zip.path)
+            var data = try! Data(contentsOf: zip)
+            let sum = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            if damaged { data[data.count / 2] ^= 1 }
+            let release = Updater.Release(version: version, url: site.appending(path: "new.zip"), sha256: sum, minimumSystem: minimum, notes: "Something new")
+            let manifest = try! JSONEncoder().encode(release)
+            TestSite.files = ["/new.zip": data, "/update.json": manifest, "/update.json.sig": try! key.signature(for: manifest)]
+        }
+        func tool(_ path: String, _ arguments: String...) {
+            let process = Process()
+            (process.executableURL, process.arguments, process.standardError) = (URL(filePath: path), arguments, FileHandle.nullDevice)
+            try! process.run()
+            process.waitUntilExit()
+        }
+        func installed() -> String? { Updater.info(app)["CFBundleShortVersionString"] as? String }
+        func refuses(_ what: String) async {
+            let updater = Updater(feed: site, key: maker.publicKey.rawRepresentation, app: app)!
+            let problem: String
+            do { try await updater.look(); problem = "" } catch { problem = error.localizedDescription }
+            expect(updater.ready == nil && !problem.isEmpty, "\(what): \(problem)")
+        }
+
+        expect(Updater.isNewer("0.10.0", than: "0.9.3") && !Updater.isNewer("0.9.3", than: "0.10.0") && !Updater.isNewer("1.0.0", than: "1.0.0"), "versions are compared as numbers")
+        publish("99.0.0", signedBy: stranger)
+        await refuses("an update signed by someone else is refused")
+        publish("99.0.0", signedBy: maker, damaged: true)
+        await refuses("a damaged one is refused")
+        publish("99.0.0", inside: "0.0.1", signedBy: maker)
+        await refuses("an old version that calls itself new is refused")
+        publish("99.0.0", id: "com.example.other", signedBy: maker)
+        await refuses("another app is refused")
+        publish("99.0.0", minimum: "99.0", signedBy: maker)
+        await refuses("one for a newer macOS is refused")
+
+        let updater = Updater(feed: site, key: maker.publicKey.rawRepresentation, app: app)!
+        publish(current, signedBy: maker)
+        try? await updater.look()
+        expect(updater.ready == nil, "the version that is installed is not an update")
+        publish("99.0.0", signedBy: maker)
+        do { try await updater.look() } catch { print("      ", error.localizedDescription) }
+        expect(updater.ready?.release.version == "99.0.0", "a newer one gets ready")
+        expect(installed() == current, "without touching the app")
+        publish("99.0.1", signedBy: maker)
+        try? await updater.look()
+        expect(updater.ready?.release.version == "99.0.1", "and makes room for an even newer one")
+
+        session = try! Session(folder: folder, updater: updater)
+        let window = session.newWindow()
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        await picture(window, "9-update")
+
+        // Without the right to write there, it fails and leaves everything as it was.
+        let home = app.deletingLastPathComponent()
+        try! files.setAttributes([.posixPermissions: 0o555], ofItemAtPath: home.path)
+        expect((try? updater.install()) == nil && installed() == current && Updater.isIntact(app), "where the app cannot write, nothing changes")
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path)
+        do { try updater.install() } catch { print("      ", error.localizedDescription) }
+        expect(installed() == "99.0.1" && Updater.isIntact(app), "it is put in place, whole")
+        expect((try? files.contentsOfDirectory(atPath: home.path)) == ["Browser.app"] && updater.ready == nil, "and nothing is left behind")
+        let marks = (try? app.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties
+        expect(marks == nil, "macOS will open it without a question")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
     private func picture(_ window: BrowserWindow, _ name: String) async {
         guard let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] else { return }
         try? await Task.sleep(for: .milliseconds(400))
@@ -215,13 +296,10 @@ final class Checks {
     }
 }
 
-private extension Data {
-    /// Tells two keys apart without printing them.
-    var hashValueForCheck: String { SHA256.hash(data: self).prefix(4).map { String($0, radix: 16) }.joined() }
-}
-
 /// Pages served from inside the app, so results do not depend on the internet.
 private enum TestSite {
+    /// More than pages, for the updates.
+    static var files: [String: Data] = [:]
     static let look = "<style>body{font:16px system-ui;margin:0 auto;max-width:900px;padding:20px} .b{height:160px;border-radius:12px;margin:20px 0}</style>"
     static func blocks(_ n: Int) -> String {
         (0..<n).map { "<h2>Part \($0)</h2><p>\(String(repeating: "Some words about part \($0). ", count: 25))</p><div class=b style='background:hsl(\($0 * 47 % 360) 70% 55%)'></div>" }.joined()
@@ -240,9 +318,9 @@ private enum TestSite {
             c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 MainActor.assumeIsolated {
                     let path = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first?.split(separator: "?").first.map(String.init) ?? ""
-                    let body = pages[path], extra = path == "/notes" ? "Content-Disposition: attachment; filename=notes.txt\r\n" : ""
-                    let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.utf8.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-                    c.send(content: Data((head + (body ?? "")).utf8), completion: .contentProcessed { _ in c.cancel() })
+                    let body = pages[path].map { Data($0.utf8) } ?? files[path], extra = path == "/notes" ? "Content-Disposition: attachment; filename=notes.txt\r\n" : ""
+                    let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    c.send(content: Data(head.utf8) + (body ?? Data()), completion: .contentProcessed { _ in c.cancel() })
                 }
             }
         }

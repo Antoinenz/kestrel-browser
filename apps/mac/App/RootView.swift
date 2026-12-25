@@ -38,7 +38,7 @@ final class RootView: NSView {
     }
 }
 
-/// Back, forward, reload, the address, and downloads if there are any.
+/// Back, forward, reload and the address. Then downloads if there are any, and a new version if one is ready.
 final class Toolbar: NSView {
     static let fieldStart = (Look.row + 2) * 3 + 4
     private let field: NSTextField
@@ -48,11 +48,13 @@ final class Toolbar: NSView {
     private let forward = IconButton("arrow.forward", String(localized: "Forward"))
     private let reload = IconButton("arrow.clockwise", String(localized: "Reload"))
     private let downloads = IconButton("arrow.down.circle", String(localized: "Downloads"))
+    private let update = UpdateButton()
     private let list: Downloads
+    private let updater: Updater?
     private var isLoading = false
 
     init(browser: BrowserWindow) {
-        (field, site, list) = (browser.omnibox.field, browser.omnibox.site, browser.session.downloads)
+        (field, site, list, updater) = (browser.omnibox.field, browser.omnibox.site, browser.session.downloads, browser.session.updater)
         super.init(frame: .zero)
         box.wantsLayer = true
         box.layer?.cornerRadius = Look.corner
@@ -61,12 +63,15 @@ final class Toolbar: NSView {
             addSubview(button)
         }
         (downloads.target, downloads.action) = (self, #selector(showDownloads))
+        (update.target, update.action) = (self, #selector(showUpdateMenu))
         addSubview(downloads)
+        addSubview(update)
         addSubview(box)
         box.addSubview(field)
         box.addSubview(site)
         site.onChange = { [weak self] in self?.needsLayout = true }
         updateDownloads()
+        showUpdate()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -83,6 +88,22 @@ final class Toolbar: NSView {
         downloads.show(list.isRunning ? "arrow.down.circle.dotted" : "arrow.down.circle", String(localized: "Downloads"))
         needsLayout = true
     }
+    func showUpdate() {
+        update.isHidden = updater?.ready == nil
+        needsLayout = true
+    }
+    @objc private func showUpdateMenu() {
+        guard let release = updater?.ready?.release else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let title = menu.addItem(withTitle: String(localized: "Version \(release.version) Is Ready"), action: nil, keyEquivalent: "")
+        title.subtitle = String(localized: "It is put in place when you quit")
+        title.isEnabled = false
+        menu.addItem(.separator())
+        menu.addItem(withTitle: String(localized: "Relaunch Now"), action: #selector(AppDelegate.relaunchToUpdate), keyEquivalent: "")
+        menu.addItem(withTitle: String(localized: "What’s New"), action: #selector(AppDelegate.showNews), keyEquivalent: "")
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: update.bounds.maxY + 4), in: update)
+    }
     @objc private func showDownloads() { list.menu().popUp(positioning: nil, at: NSPoint(x: 0, y: downloads.bounds.maxY + 4), in: downloads) }
 
     override var isFlipped: Bool { true }
@@ -91,12 +112,38 @@ final class Toolbar: NSView {
     override func layout() {
         super.layout()
         for (i, b) in [back, forward, reload].enumerated() { lay(b, CGFloat(i) * (Look.row + 2), 0, Look.row, Look.row) }
-        let end = downloads.isHidden ? bounds.width : bounds.width - Look.row - 2
-        lay(downloads, end + 2, 0, Look.row, Look.row)
+        var end = bounds.width
+        if !update.isHidden {
+            let width = update.intrinsicContentSize.width + 20
+            lay(update, end - width, 0, width, Look.row)
+            end -= width + Look.gap
+        }
+        if !downloads.isHidden {
+            lay(downloads, end - Look.row, 0, Look.row, Look.row)
+            end -= Look.row + 2
+        }
         lay(box, Self.fieldStart, 0, end - Self.fieldStart, Look.row)
         let h = field.intrinsicContentSize.height
         box.lay(site, 12, 0, site.width, Look.row)
         box.lay(field, 10 + site.width, ((Look.row - h) / 2).rounded(), box.bounds.width - 20 - site.width, h)
+    }
+}
+
+/// A word in the accent colour, so it is noticed once and not in the way after that.
+private final class UpdateButton: NSButton {
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        attributedTitle = NSAttributedString(string: String(localized: "Update"), attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.controlAccentColor])
+        toolTip = String(localized: "A new version is ready")
+        wantsLayer = true
+        layer?.cornerRadius = Look.corner
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlAccentColor.withAlphaComponent(isHighlighted ? 0.25 : 0.14).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: Look.corner, yRadius: Look.corner).fill()
+        super.draw(dirtyRect)
     }
 }
 

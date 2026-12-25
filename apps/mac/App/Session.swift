@@ -5,6 +5,7 @@ import BrowserCore
 final class Session {
     let storage: Storage
     let downloads = Downloads()
+    let updater: Updater?
     private let folder: URL
     private(set) var windows: [BrowserWindow] = []
     private var profiles: [Int64: OpenProfile] = [:]
@@ -14,8 +15,8 @@ final class Session {
     private var nextWindow: Int64 = 1
     private let main: Profile
 
-    init(folder: URL) throws {
-        self.folder = folder
+    init(folder: URL, updater: Updater? = nil) throws {
+        (self.folder, self.updater) = (folder, updater)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         storage = try Storage.open(path: folder.appending(path: "browser.db").path)
         nextTab = try storage.nextTab()
@@ -36,6 +37,12 @@ final class Session {
         let new = OpenProfile(info, storage: storage, folder: folder)
         profiles[info.id] = new
         return new
+    }
+
+    /// What would be lost if the app quit now, or nothing.
+    var unfinished: String? {
+        if downloads.isRunning { return String(localized: "Downloads that are still running will be stopped.") }
+        return windows.contains { $0.profile.id == nil } ? String(localized: "Private windows will be closed.") : nil
     }
 
     // MARK: Windows
