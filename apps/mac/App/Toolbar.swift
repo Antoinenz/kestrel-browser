@@ -11,6 +11,8 @@ final class Toolbar: NSView {
     private let reload = IconButton("arrow.clockwise", String(localized: "Reload"))
     private let site = IconButton("switch.2", String(localized: "About This Site"), size: 11)
     private let star = IconButton("star", String(localized: "Bookmark This Page"), size: 12)
+    /// By extension. Kept while it runs, because its popup hangs on it.
+    private var own: [(id: String, button: ExtensionButton)] = []
     private let extensions = IconButton("puzzlepiece.extension", String(localized: "Extensions"))
     private let downloads = IconButton("arrow.down.circle", String(localized: "Downloads"))
     private let profile = IconButton("person.crop.circle", String(localized: "Profile"))
@@ -40,6 +42,7 @@ final class Toolbar: NSView {
         omnibox.site.onChange = { [weak self] in self?.needsLayout = true }
         showDownloads()
         showUpdate()
+        showExtensions()
         followSettings()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -61,6 +64,31 @@ final class Toolbar: NSView {
         let isMarked = browser.isBookmarked
         star.show(isMarked ? "star.fill" : "star", isMarked ? String(localized: "Remove Bookmark") : String(localized: "Bookmark This Page"))
         star.contentTintColor = isMarked ? .controlAccentColor : nil
+    }
+    func showExtensions() {
+        guard let all = browser.profile.extensions else { return }
+        let shown = all.known.filter { $0.isInToolbar && all.running[$0.id] != nil }
+        for old in own where !shown.contains(where: { $0.id == old.id }) { old.button.removeFromSuperview() }
+        own = shown.map { one in
+            let button = own.first { $0.id == one.id }?.button ?? {
+                let new = ExtensionButton("", "")
+                (new.target, new.action, new.identifier) = (self, #selector(useExtension), .init(one.id))
+                new.makeMenu = { [weak self] in self?.browser.extensionsMenu() }
+                addSubview(new)
+                return new
+            }()
+            let action = all.running[one.id]?.action(for: browser.selected)
+            button.show(action?.icon(for: CGSize(width: 18, height: 18)), action?.label.isEmpty == false ? action!.label : one.name)
+            button.badge = action?.badgeText ?? ""
+            button.isEnabled = action?.isEnabled ?? true
+            return (one.id, button)
+        }
+        needsLayout = true
+    }
+    func button(for id: String) -> NSView { own.first { $0.id == id }?.button ?? (extensions.isHidden ? more : extensions) }
+    @objc private func useExtension(_ sender: NSButton) {
+        guard let id = sender.identifier?.rawValue else { return }
+        browser.profile.extensions?.running[id]?.performAction(for: browser.selected)
     }
     func showDownloads() {
         downloads.isHidden = browser.session.downloads.items.isEmpty
@@ -121,7 +149,8 @@ final class Toolbar: NSView {
         for (i, b) in [back, forward, reload].enumerated() { lay(b, CGFloat(i) * step, 0, row, row) }
         // From the end towards the address, which takes what is left.
         var end = bounds.width
-        for view in [more, update, profile, downloads, extensions] where !view.isHidden {
+        let trailing: [NSView] = [more, update, profile, downloads, extensions] + own.reversed().map(\.button)
+        for view in trailing where !view.isHidden {
             let width = view === update ? update.intrinsicContentSize.width + 20 : row
             lay(view, end - width, 0, width, row)
             end -= width + 2
@@ -162,7 +191,7 @@ private final class UpdateButton: NSButton {
 }
 
 /// A borderless symbol that gets a rounded background under the pointer.
-final class IconButton: NSButton {
+class IconButton: NSButton {
     private var hovered = false { didSet { needsDisplay = true } }
     private let size: CGFloat
     init(_ symbol: String, _ name: String, size: CGFloat = 13) {
@@ -207,5 +236,22 @@ final class IconButton: NSButton {
             NSBezierPath(roundedRect: bounds, xRadius: layer?.cornerRadius ?? 0, yRadius: layer?.cornerRadius ?? 0).fill()
         }
         super.draw(dirtyRect)
+    }
+}
+
+/// The button of an extension, with the few letters it may show, such as how much was blocked.
+final class ExtensionButton: IconButton {
+    var badge = "" { didSet { if badge != oldValue { needsDisplay = true } } }
+    var makeMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !badge.isEmpty else { return }
+        let text = NSAttributedString(string: String(badge.prefix(4)), attributes: [.font: NSFont.systemFont(ofSize: 8, weight: .semibold), .foregroundColor: NSColor.white])
+        let size = text.size(), width = max(12, size.width + 6)
+        let box = NSRect(x: min(bounds.width - width, bounds.midX), y: isFlipped ? bounds.height - 12 : 0, width: width, height: 12)
+        NSColor(white: 0.35, alpha: 1).setFill()
+        NSBezierPath(roundedRect: box, xRadius: 4, yRadius: 4).fill()
+        text.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))
     }
 }

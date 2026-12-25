@@ -21,6 +21,8 @@ final class Checks {
             switch name {
             case "--check-update": await checks.update()
             case "--check-menus": await checks.menus()
+            case "--check-extensions": await checks.extensions()
+            case "--check-installed": await checks.installedExtensions()
             default: await checks.run()
             }
             exit(checks.failures == 0 ? 0 : 1)
@@ -405,17 +407,210 @@ final class Checks {
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
+    // MARK: Extensions
+
+    /// A small extension that says what it sees. Pages ask it to do something with an event.
+    private static let sample = [
+        "manifest.json": """
+        {"manifest_version": 3, "name": "Checker", "version": "1.2", "permissions": ["tabs", "storage", "declarativeNetRequest"], "host_permissions": ["*://127.0.0.1/*"],
+         "background": {"service_worker": "background.js"}, "content_scripts": [{"matches": ["*://127.0.0.1/*"], "js": ["content.js"]}],
+         "action": {"default_popup": "popup.html", "default_title": "Checker"}, "options_ui": {"page": "options.html", "open_in_tab": true},
+         "declarative_net_request": {"rule_resources": [{"id": "rules", "enabled": true, "path": "rules.json"}]}}
+        """,
+        "rules.json": #"[{"id": 1, "action": {"type": "block"}, "condition": {"urlFilter": "/app", "resourceTypes": ["xmlhttprequest"]}}]"#,
+        "content.js": """
+        document.documentElement.dataset.seen = 'yes'
+        addEventListener('ask', async e => { document.documentElement.dataset.answer = JSON.stringify(await browser.runtime.sendMessage(e.detail)) })
+        """,
+        "background.js": """
+        let events = []
+        for (const name of ['onCreated', 'onRemoved', 'onActivated', 'onMoved', 'onUpdated']) browser.tabs[name].addListener(() => { if (!events.includes(name)) events.push(name) })
+        const does = {
+          tabs: async () => (await browser.tabs.query({})).map(t => [t.index, t.title, t.active, t.pinned]),
+          events: async () => events.sort(),
+          create: async ([, url]) => (await browser.tabs.create({url, active: false})).index,
+          badge: async ([, text]) => { await browser.action.setBadgeText({text}); return text },
+          options: async () => { await browser.runtime.openOptionsPage(); return 1 },
+          keep: async ([, value]) => { await browser.storage.local.set({value}); return (await browser.storage.local.get('value')).value },
+        }
+        browser.runtime.onMessage.addListener((m, _, reply) => { does[m[0]](m).then(reply, e => reply(String(e))); return true })
+        """,
+        "popup.html": "<body style='width:240px;height:120px;font:14px system-ui;margin:16px'>The popup of the checker",
+        "options.html": "<title>Checker Options</title><body style='font:20px system-ui;margin:40px'>Options",
+    ]
+
+    private func ask(_ tab: Tab, _ what: String...) async -> String {
+        _ = await js(tab, "delete document.documentElement.dataset.answer; dispatchEvent(new CustomEvent('ask', {detail: \(what)}))")
+        for _ in 0..<150 {
+            if let answer = await js(tab, "return document.documentElement.dataset.answer") as? String { return answer }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return "nothing"
+    }
+
+    private func extensions() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = folder.appending(path: "Checker")
+        try! FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        for (name, text) in Self.sample { try! Data(text.utf8).write(to: path.appending(path: name)) }
+        let window = session.newWindow(), all = window.profile.extensions!
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        window.go(to: site.appending(path: "article"))
+        let tab = window.selected!
+        await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+        expect(await js(tab, "return (await fetch('/app')).status") as? Int == 200, "nothing is blocked without extensions")
+
+        // Turning on
+        Task { await all.add(path.path, in: window.window) }
+        await until("it asks first") { window.window.attachedSheet != nil }
+        if let sheet = window.window.attachedSheet {
+            await picture(sheet, "20-ask")
+            expect(all.known.isEmpty, "and is not on before the answer")
+            window.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
+        }
+        try? await Task.sleep(for: .milliseconds(300))
+        expect(all.known.isEmpty, "saying no leaves it off")
+        Task { await all.add(path.path, in: window.window) }
+        await until("it asks again") { window.window.attachedSheet != nil }
+        if let sheet = window.window.attachedSheet { window.window.endSheet(sheet, returnCode: .alertFirstButtonReturn) }
+        await until("saying yes turns it on") { all.running.count == 1 }
+        let id = all.known.first?.id ?? ""
+        expect(all.troubles.isEmpty, "without trouble \(all.troubles)")
+
+        // Pages
+        await until("it runs in pages that are already open") { await js(tab, "return document.documentElement.dataset.seen") as? String == "yes" }
+        _ = await js(tab, "window.old = true")
+        tab.reload()
+        await until("the page loads again") { await js(tab, "return window.old ? 0 : 1") as? Int == 1 && !tab.isLoading }
+        await until("it runs in new pages") { await js(tab, "return document.documentElement.dataset.seen") as? String == "yes" }
+        await until("it blocks what its rules say") { await js(tab, "try { await fetch('/app'); return 'open' } catch { return 'blocked' }") as? String == "blocked" }
+        let kept = await ask(tab, "keep", "a")
+        expect(kept == "\"a\"", "it can save something \(kept)")
+
+        // Tabs
+        expect(await ask(tab, "tabs") == #"[[0,"Article",true,false]]"#, "it sees the tab")
+        expect(await ask(tab, "create", site.appending(path: "other").absoluteString) == "1", "it opens a tab")
+        await until("which loads behind this one") { window.tabs.count == 2 && window.tabs[1].title == "Other" && window.selected === tab }
+        window.pin(window.tabs[1], true)
+        await until("it sees tabs move and be pinned") { await ask(tab, "tabs") == #"[[0,"Other",false,true],[1,"Article",true,false]]"# }
+        window.select(window.tabs[0])
+        window.select(tab)
+        window.close(window.tabs[0])
+        await until("and is told of everything") { await ask(tab, "events") == #"["onActivated","onCreated","onMoved","onRemoved","onUpdated"]"# }
+
+        // The toolbar
+        let button = window.button(for: id) as? ExtensionButton
+        expect(button != nil && button?.toolTip == "Checker", "it has a button in the toolbar")
+        _ = await ask(tab, "badge", "12")
+        await until("with a badge") { button?.badge == "12" }
+        let action = all.running[id]?.action(for: tab)
+        button?.performClick(nil)
+        await until("a click opens its popup") { action?.popupPopover?.isShown == true }
+        await picture(window, "21-extension")
+        if let popup = action?.popupPopover?.contentViewController?.view.window { await picture(popup, "22-popup") }
+        _ = await ask(tab, "badge", "13")
+        await until("the badge changes while it is open") { button?.badge == "13" }
+        expect(action?.popupPopover?.isShown == true && window.button(for: id) === button, "and the popup stays")
+        action?.closePopup()
+        print("      ", names(window.extensionsMenu()).joined(separator: " | "))
+        expect(dead(window.extensionsMenu()).isEmpty && names(window.extensionsMenu()).first == "Checker", "the puzzle piece lists it")
+        all.setInToolbar(id, false)
+        expect(!(window.button(for: id) is ExtensionButton), "its button can be hidden")
+        choose("Checker", in: window.extensionsMenu())
+        await until("then its popup hangs on the puzzle piece") { action?.popupPopover?.isShown == true }
+        action?.closePopup()
+        all.setInToolbar(id, true)
+
+        // Its own pages
+        _ = await ask(tab, "options")
+        await until("its options open in a tab") { window.selected?.title == "Checker Options" }
+        let options = window.selected!
+        await picture(window, "23-options")
+        window.go(to: site.appending(path: "article"))
+        await until("from there a page still loads") { options.title == "Article" && !options.isLoading }
+        await until("and it runs in it") { await js(options, "return document.documentElement.dataset.seen") as? String == "yes" }
+        options.goBack()
+        window.close(options)
+
+        // Private windows
+        let hidden = session.newWindow(isPrivate: true)
+        hidden.go(to: site.appending(path: "article"))
+        await until("a private window loads a page") { hidden.selected?.title == "Article" && hidden.selected?.isLoading == false }
+        expect(await js(hidden.selected, "return document.documentElement.dataset.seen ?? 'no'") as? String == "no", "without the extension")
+        expect(!(await ask(tab, "tabs")).contains(",[1"), "which doesn't see the private tab")
+        hidden.window.close()
+
+        // The next start
+        let next = Extensions(id: nil, store: .nonPersistent(), file: folder.appending(path: "Extensions/.json"))
+        await next.ready()
+        expect(next.running.count == 1 && next.running[id]?.baseURL == all.running[id]?.baseURL, "it is on after the next start, with the same address")
+
+        let app = AppDelegate.shared!
+        app.useForChecks(session)
+        app.showExtensions(nil)
+        expect(app.panels.window("Extensions")?.isVisible == true, "the window with all extensions opens")
+        await picture(app.panels.window("Extensions")!, "24-extensions")
+        app.panels.close("Extensions")
+
+        // Turning off
+        all.turnOff(id)
+        expect(all.running.isEmpty && !(window.button(for: id) is ExtensionButton), "off, it is gone from the toolbar")
+        tab.reload()
+        await until("and from pages") { await js(tab, "try { return document.documentElement.dataset.seen ?? (await fetch('/app')).status } catch { return 'blocked' }") as? Int == 200 }
+        await all.turnOn(id)
+        await all.remove(id)
+        expect(all.known.isEmpty && all.running.isEmpty, "it can be removed")
+        await all.add(folder.appending(path: "nothing").path, name: "Nothing")
+        expect(all.troubles.count == 1 && all.running.isEmpty, "one that is missing says why \(all.troubles.values.first ?? "")")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// Those made for Safari on this Mac, with nothing kept. By hand only, because they talk to the internet.
+    private func installedExtensions() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = session.newWindow(), all = window.profile.extensions!
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        let found = Extensions.installed()
+        for one in found { print("      ", one.name, "|", one.id) }
+        for one in found where one.id.hasPrefix("me.proton.pass.") || one.id.contains("uBlock-Origin-Lite") {
+            let start = ContinuousClock.now
+            await all.add(one.path, name: one.name)
+            expect(all.running[one.id] != nil, "\(one.name) runs after \(ContinuousClock.now - start) \(all.troubles[one.id] ?? "")")
+        }
+        window.go(to: site.appending(path: "article"))
+        let tab = window.selected!
+        await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+        let start = ContinuousClock.now
+        var blocked = false
+        while !blocked, ContinuousClock.now - start < .seconds(30) {
+            blocked = await js(tab, "try { await fetch('https://googleads.g.doubleclick.net/pagead/id', {mode: 'no-cors', cache: 'no-store'}); return 0 } catch { return 1 }") as? Int == 1
+            if !blocked { try? await Task.sleep(for: .milliseconds(250)) }
+        }
+        expect(blocked, "ads are blocked after \(ContinuousClock.now - start)")
+        for one in all.known {
+            let action = all.running[one.id]?.action(for: tab)
+            (window.button(for: one.id) as? ExtensionButton)?.performClick(nil)
+            await until("the popup of \(one.name) opens") { action?.popupPopover?.isShown == true }
+            try? await Task.sleep(for: .seconds(3))
+            expect(action?.popupPopover?.isShown == true, "and stays open")
+            if let popup = action?.popupPopover?.contentViewController?.view.window { await picture(popup, "30-\(one.id.prefix(12))") }
+            action?.closePopup()
+        }
+        await picture(window, "31-installed")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
     private func picture(_ window: NSWindow, _ name: String) async {
         guard let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] else { return }
         try? await Task.sleep(for: .milliseconds(400))
         guard let content = try? await SCShareableContent.currentProcess,
-              let target = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
+              let target = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return print("       no picture of", name) }
         let c = SCStreamConfiguration()
         (c.width, c.height) = (Int(window.frame.width * 2), Int(window.frame.height * 2))
         (c.showsCursor, c.ignoreShadowsSingleWindow) = (false, true)
         guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: c),
-              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return print("       empty picture of", name) }
         try? png.write(to: URL(filePath: to).appending(path: name + ".png"))
     }
 }

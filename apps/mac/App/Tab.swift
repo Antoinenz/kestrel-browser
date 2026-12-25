@@ -101,7 +101,9 @@ final class Tab: NSObject {
 
     func load(_ request: URLRequest) {
         guard let url = request.url, let owner else { return }
-        if webView == nil { attach(owner.webView()) }
+        // Extensions have web views of their own.
+        if webView != nil, (webView?.url?.scheme == "webkit-extension") != (url.scheme == "webkit-extension") { drop() }
+        if webView == nil { attach(owner.webView(for: url)) }
         (saved, trouble, picture, place, lost) = (nil, nil, nil, nil, [])
         isOnDisk = false
         isReady = true
@@ -231,7 +233,7 @@ final class Tab: NSObject {
         }
         zoom = page.zoom
         visited = page.url
-        let view = owner.webView()
+        let view = owner.webView(for: page.url)
         attach(view)
         if let session = page.session { view.interactionState = session }
         if view.url == nil { load(page.url, in: view) }

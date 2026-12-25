@@ -84,7 +84,26 @@ extension BrowserWindow {
         return menu
     }
 
-    func extensionsMenu() -> NSMenu { NSMenu([Command.extensions.item(for: self)]) }
+    /// Those that run, and which of them have a button of their own.
+    func extensionsMenu() -> NSMenu {
+        guard let extensions = profile.extensions else {
+            let none = NSMenuItem(title: String(localized: "Private windows don’t use extensions"), action: nil, keyEquivalent: "")
+            return NSMenu([none, .separator(), Command.extensions.item(for: self)])
+        }
+        let running = extensions.known.compactMap { one in extensions.running[one.id].map { (one, $0) } }
+        let items = running.map { one, context in
+            let item = NSMenuItem.action(one.name) { [weak self] in context.performAction(for: self?.selected) }
+            item.image = context.action(for: selected)?.icon(for: CGSize(width: 16, height: 16))
+            return item
+        }
+        let pins = running.map { one, _ in
+            let item = NSMenuItem.action(one.name) { extensions.setInToolbar(one.id, !one.isInToolbar) }
+            item.state = one.isInToolbar ? .on : .off
+            return item
+        }
+        let toolbar: [NSMenuItem] = pins.isEmpty ? [] : [.separator(), .holder(String(localized: "Show in Toolbar"), "pin", NSMenu(pins))]
+        return NSMenu(items + toolbar + (items.isEmpty ? [] : [.separator()]) + [Command.extensions.item(for: self)])
+    }
 
     func profileMenu() -> NSMenu {
         NSMenu([.sectionHeader(title: profile.name)] + [Command.newWindow, .newPrivateWindow].map { $0.item(for: self) }

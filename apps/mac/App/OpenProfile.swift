@@ -11,6 +11,8 @@ final class OpenProfile {
     let marks: Core
     let store: WKWebsiteDataStore
     let icons: Icons
+    /// Nothing for private windows.
+    let extensions: Extensions?
     private let pageKey: PageKey
     /// A web view with a blank page loaded, so its process is already running.
     private var spare: WKWebView?
@@ -23,6 +25,7 @@ final class OpenProfile {
         store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
         icons = Icons(folder: folder.appending(path: "Icons/\(info.data)"))
         pageKey = PageKey(file: folder.appending(path: "Keys/\(info.data)"))
+        extensions = Extensions(id: UUID(uuidString: info.data), store: store, file: folder.appending(path: "Extensions/\(info.data).json"))
         refillSpare(after: .milliseconds(500))
     }
 
@@ -34,6 +37,7 @@ final class OpenProfile {
         store = .nonPersistent()
         icons = Icons(folder: nil)
         pageKey = PageKey(file: nil)
+        extensions = nil
         refillSpare(after: .milliseconds(300))
     }
 
@@ -48,7 +52,11 @@ final class OpenProfile {
 
     // MARK: Web views
 
-    func webView(size: NSSize) -> WKWebView {
+    func webView(size: NSSize, for url: URL? = nil) -> WKWebView {
+        // The pages of an extension only load in a web view made for them.
+        if let url, url.scheme == "webkit-extension", let own = extensions?.controller.extensionContext(for: url)?.webViewConfiguration {
+            return dress(PageView(frame: NSRect(origin: .zero, size: size), configuration: own))
+        }
         defer { refillSpare(after: .milliseconds(300)) }
         // While its blank page is still loading, that page can win over the one that is asked for.
         if let view = spare, !view.isLoading {
@@ -80,6 +88,7 @@ final class OpenProfile {
     private func make() -> WKWebView {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = store
+        c.webExtensionController = extensions?.controller
         c.preferences.isElementFullscreenEnabled = true
         // Pages open tabs only after a click.
         c.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -88,14 +97,17 @@ final class OpenProfile {
         c.applicationNameForUserAgent = Self.safari
         c.userContentController.addUserScript(WKUserScript(source: Place.watch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         c.userContentController.add(PageWatcher(), contentWorld: .defaultClient, name: "touched")
-        let view = PageView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
+        // For Inspect Element in the context menu.
+        if c.preferences.responds(to: Selector(("_setDeveloperExtrasEnabled:"))) { c.preferences.setValue(true, forKey: "developerExtrasEnabled") }
+        return dress(PageView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c))
+    }
+
+    private func dress(_ view: PageView) -> PageView {
         #if DEBUG
         // The window of the checks lies behind others, where WebKit would not draw its pages.
         if Session.isCheck { view.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
         #endif
         view.isInspectable = true
-        // For Inspect Element in the context menu.
-        if c.preferences.responds(to: Selector(("_setDeveloperExtrasEnabled:"))) { c.preferences.setValue(true, forKey: "developerExtrasEnabled") }
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         return view

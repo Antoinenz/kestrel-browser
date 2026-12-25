@@ -58,6 +58,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         session.downloads.onChange[id] = { [weak self] in self?.bar.showDownloads() }
         session.updater?.onChange[id] = { [weak self] in self?.bar.showUpdate() }
 
+        profile.extensions?.controller.didOpenWindow(self)
         let now = Date.now.timeIntervalSince1970
         for tab in saved?.tabs ?? [] {
             all[tab.id] = Tab(id: tab.id, owner: self, url: URL(string: tab.url), title: tab.title, pinned: tab.pinned, idle: now - Double(tab.lastSeen))
@@ -66,17 +67,19 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     }
 
     private func focusPage() { if let view = selected?.webView { window.makeFirstResponder(view) } }
-    func webView() -> WKWebView { profile.webView(size: area.bounds.size) }
+    func webView(for url: URL) -> WKWebView { profile.webView(size: area.bounds.size, for: url) }
 
     // MARK: Tabs
 
     /// Shows what the tab list says, after any change to it.
     private func follow() {
+        let before = tabs, last = selected
         tabs = list.order().compactMap { place in
             let tab = all[place.id]
             tab?.isPinned = place.pinned
             return tab
         }
+        defer { tellExtensions(before, last) }
         let next = list.selected().flatMap { all[$0] }
         if let next, next !== selected { show(next) } else { strip.reload() }
         saveSoon()
@@ -93,11 +96,12 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         return tab
     }
 
-    func open(_ request: URLRequest, from tab: Tab?, select: Bool) {
+    @discardableResult func open(_ request: URLRequest, from tab: Tab?, select: Bool) -> Tab {
         let new = make()
         new.load(request)
         list.open(id: new.id, from: tab?.id, select: select)
         follow()
+        return new
     }
     /// A tab that a page opened itself.
     func adopt(_ view: WKWebView, from tab: Tab, select: Bool) {
@@ -247,10 +251,31 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         }
     }
 
+    // MARK: Extensions
+
+    /// What changed in the tabs since the last time.
+    private func tellExtensions(_ before: [Tab], _ last: Tab?) {
+        guard let extensions = profile.extensions?.controller else { return }
+        for tab in before where !tabs.contains(tab) { extensions.didCloseTab(tab, windowIsClosing: false) }
+        for tab in tabs where !before.contains(tab) { extensions.didOpenTab(tab) }
+        let stayed = tabs.filter(before.contains)
+        for (new, old) in zip(stayed, before.filter(tabs.contains)) where new !== old {
+            if let from = before.firstIndex(of: new) { extensions.didMoveTab(new, from: from, in: self) }
+        }
+        guard let selected, selected !== last else { return }
+        extensions.didActivateTab(selected, previousActiveTab: last.flatMap { tabs.contains($0) ? $0 : nil })
+        extensions.didSelectTabs([selected])
+        showExtensions()
+    }
+    func showExtensions() { bar.showExtensions() }
+    /// Where the popup of this extension belongs.
+    func button(for id: String) -> NSView { bar.button(for: id) }
+
     // MARK: What tabs tell
 
     func tabChanged(_ tab: Tab) {
         guard tabs.contains(tab) else { return }
+        profile.extensions?.controller.didChangeTabProperties([.title, .URL, .loading], for: tab)
         list.update(id: tab.id, url: tab.url?.absoluteString ?? "", title: tab.title)
         strip.reload()
         if tab === selected { update(tab) }
@@ -317,10 +342,15 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         saving?.cancel()
         session.downloads.onChange[id] = nil
         session.updater?.onChange[id] = nil
+        if let extensions = profile.extensions?.controller {
+            for tab in tabs { extensions.didCloseTab(tab, windowIsClosing: true) }
+            extensions.didCloseWindow(self)
+        }
         for tab in all.values { tab.drop() }
         (all, tabs, selected) = ([:], [], nil)
         session.closed(self)
     }
+    func windowDidBecomeKey(_ notification: Notification) { profile.extensions?.controller.didFocusWindow(self) }
     func windowDidResize(_ notification: Notification) { session.remember(window) }
     func windowDidMove(_ notification: Notification) { session.remember(window) }
     func windowWillEnterFullScreen(_ notification: Notification) { strip.isFullScreen = true }

@@ -35,6 +35,12 @@ final class Session {
     private func profile(_ info: Profile) -> OpenProfile {
         if let open = profiles[info.id] { return open }
         let new = OpenProfile(info, storage: storage, folder: folder)
+        new.extensions?.windows = { [weak self] in
+            guard let self else { return [] }
+            let mine = windows.filter { $0.profile.id == info.id }, order = NSApp.orderedWindows
+            return mine.sorted { (order.firstIndex(of: $0.window) ?? .max) < (order.firstIndex(of: $1.window) ?? .max) }
+        }
+        new.extensions?.openWindow = { [weak self] in self?.newWindow() }
         profiles[info.id] = new
         return new
     }

@@ -181,7 +181,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func showSettings(_ sender: Any?) {
         panels.show("Settings", String(localized: "Settings"), size: NSSize(width: 520, height: 640), SettingsView(session: session, updater: updater))
     }
-    @objc func showExtensions(_ sender: Any?) { showSettings(sender) }
+    @objc func showExtensions(_ sender: Any?) {
+        guard let extensions = (session.front?.profile.extensions ?? session.mainProfile.extensions) else { return }
+        panels.show("Extensions", String(localized: "Extensions"), size: NSSize(width: 520, height: 420), ExtensionsView(extensions: extensions))
+    }
     @objc func showHistory(_ sender: Any?) { showLibrary(.history, String(localized: "History")) }
     @objc func showBookmarks(_ sender: Any?) { showLibrary(.bookmarks, String(localized: "Bookmarks")) }
     private func showLibrary(_ kind: LibraryView.Kind, _ title: String) {
@@ -199,8 +202,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let home = Bundle.main.object(forInfoDictionaryKey: "Homepage") as? String ?? ""
     @objc func showChanges(_ sender: Any?) { visit("/releases") }
     @objc func reportProblem(_ sender: Any?) { visit("/issues/new") }
-    private func visit(_ path: String) {
-        guard let url = URL(string: Self.home + path) else { return }
-        inFront { $0.open(URLRequest(url: url), from: nil, select: true) }
-    }
+    private func visit(_ path: String) { URL(string: Self.home + path).map(visit) }
+    func visit(_ url: URL) { inFront { $0.open(URLRequest(url: url), from: nil, select: true) } }
 }

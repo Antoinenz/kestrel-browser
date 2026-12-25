@@ -12,7 +12,9 @@ extension Tab: WKNavigationDelegate {
         guard let url = action.request.url else { return .allow }
         if action.shouldPerformDownload { return .download }
         let isClick = action.navigationType == .linkActivated
-        guard WKWebView.handlesURLScheme(url.scheme ?? "") else {
+        // At the start, extensions may still be on their way.
+        if action.targetFrame?.isMainFrame != false { await owner?.profile.extensions?.ready() }
+        guard WKWebView.handlesURLScheme(url.scheme ?? "") || url.scheme == "webkit-extension" else {
             if isClick || action.sourceFrame.isMainFrame { offer(url, isClick: isClick) }
             return .cancel
         }
