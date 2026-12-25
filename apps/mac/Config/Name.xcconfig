@@ -1,0 +1,8 @@
+// The only place in the code with the browser's name (docs/09-naming.md).
+APP_NAME = Kestrel
+APP_COPYRIGHT = Copyright © 2026 Antoine Rossi
+
+// Signing without an account. Local.xcconfig can choose a certificate; it is not committed.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = -
+#include? "Local.xcconfig"

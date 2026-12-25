@@ -1,0 +1,5 @@
+# Made by build.sh
+Browser.xcodeproj/
+Generated-Info.plist
+Core/Generated/
+Config/Local.xcconfig

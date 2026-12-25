@@ -1,0 +1,4 @@
+// Copy to Local.xcconfig. With the same certificate every time, macOS keeps the app's permissions
+// and does not ask for the keychain password after each build. A free Apple account is enough.
+CODE_SIGN_IDENTITY = Apple Development
+DEVELOPMENT_TEAM = ABCDE12345
