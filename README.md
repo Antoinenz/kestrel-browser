@@ -31,6 +31,7 @@ Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visu
 | [10-spike-plan.md](docs/10-spike-plan.md) | Spikes (extensions first) and the measurements that decide go/no-go |
 | [11-research-findings.md](docs/11-research-findings.md) | Resolved research answers, marked Confirmed / Likely / Unknown, and what only a Mac can answer |
 | [12-implementation-plan.md](docs/12-implementation-plan.md) | Build-vs-fork decision, package layout, tab lifecycle, milestones, owner decisions |
+| [spike-results.md](docs/spike-results.md) | What was measured on a real Mac |
 
 ## Research material
 

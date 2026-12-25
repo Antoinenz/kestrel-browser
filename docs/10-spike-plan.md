@@ -10,6 +10,8 @@ Route (either):
 - **Test rig**: thin-patch DuckDuckGo (flip the extension allow-list, add local install, disable pixels/updater) and use its debug menu. Throwaway; never shipped. An unofficial fork (`AxxzyWasTaken/duckduckgo-extension-support`) already does this.
 - **Minimal host**: a bare AppKit app with `WKWebExtensionController`, tab/window protocols, popup via `NSPopover`, and delegate stubs.
 
+The source builds in steps 2 and 3 are optional: the installed Safari copies of both extensions already parse with `WKWebExtension` (see [spike-results.md](spike-results.md)), so load those first.
+
 Steps:
 1. Hello-world extension to verify wiring.
 2. Build uBOL (`platform/mv3` Safari build); load the output directory; confirm blocking on a test page; grant host access; measure DNR compile time.
@@ -66,4 +68,4 @@ Compare `didCommit` + delay, `didFinish`, a `requestAnimationFrame` probe, and t
 
 ## Write-up
 
-Record results in `docs/spike-results.md` with numbers and screenshots, and update docs 02, 03, 05, 07 and 11 where assumptions turned out to be wrong.
+Record results in [spike-results.md](spike-results.md) with numbers and screenshots, and update docs 02, 03, 05, 07 and 11 where assumptions turned out to be wrong.
