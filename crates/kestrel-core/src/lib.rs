@@ -1,0 +1,6 @@
+//! Kestrel's platform-independent logic. No Apple types and no networking: the app does the
+//! fetching, this crate decides what to fetch and what the answer means.
+
+pub mod history;
+pub mod omnibox;
+pub mod search;
