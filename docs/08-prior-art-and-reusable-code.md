@@ -9,7 +9,9 @@
 | **DuckDuckGo apple-browsers** (repo moved from `duckduckgo/macos-browser`) | WKWebView, AppKit | **Apache-2.0**; DuckDuckGo names, logos and the proprietary Duck Sans font are excluded and must be removed | Already ships a ~75-file WKWebExtension host, `TabSuspensionService`, snapshot renderer, `UnloadedTab` | **Primary reuse source**: vendor `SharedPackages/WebExtensions`, Navigation, Suggestions scoring, `TabLazyLoader`, `FindInPage`, `TabDragAndDropManager` after cutting pixel/config imports. Keep headers, mark modifications. Do not fork the whole app (doc 12) |
 | **Orion (Kagi)** | WebKit, macOS | Closed | Closest existing product | Study behaviour, not code. Cautionary tale on UI polish |
 | **Safari / WebKit** | WebKit | BSD/LGPL mix | Reference for `WKWebView` and `WKWebExtension` semantics | Read the sources (this research was read from `main`) |
-| **Chromium / Helium** | Blink | BSD-3 (Chromium); Helium GPL-3.0 | UX benchmark: tab strip, omnibox, shortcuts | Port ideas, not code |
+| **Helium** | Blink | **GPL-3.0** (`helium-services` AGPL-3.0) | The model for the interface and features ([13](13-helium-features.md)) | Same licence, but the code is patches to Chromium's C++ interface: copy behaviour and sizes, not code. Do not use its name or logo |
+| **Chromium** | Blink | BSD-3 | Tab strip, omnibox and shortcut conventions | Port ideas, not code |
+| **Kagi bangs** | n/a | **MIT** | A maintained list of `!bangs` | Ship as data for the Rust core |
 | **Ora** | WebKit, SwiftUI | **GPL-3.0** | Native macOS WebKit browser | Code can be borrowed: same licence as Kestrel |
 | **MacPin** | WebKit | **GPL-3.0** | Site-specific browser container | Code can be borrowed: same licence as Kestrel |
 | **Firefox iOS / Brave iOS** | WKWebView | **MPL-2.0** | `TabSessionStore` (interaction state persistence), content-blocking design | File-level copyleft: keep MPL files in a separate directory with headers |

@@ -6,6 +6,8 @@ Time figures are rough estimates for a solo developer comfortable with Rust and 
 
 See [10-spike-plan.md](10-spike-plan.md); detailed phases in [12-implementation-plan.md](12-implementation-plan.md). Output: a go/no-go on the three core tricks and the extension question.
 
+The interface follows Helium; [13](13-helium-features.md) lists its features and the milestone for each.
+
 ## Milestone 1 - Daily-driver shell (approx. 1-3 months)
 
 Must have:
@@ -33,7 +35,7 @@ Must have:
 
 ## Milestone 3 - Differentiators
 
-- Vertical tabs as an alternative to the horizontal strip
+- Vertical tabs as an alternative to the horizontal strip, and Helium's Frameless mode
 - Tab groups (optional; doc 04), sleep as a unit
 - Tunable sleep policy UI and a "memory/battery" panel
 - Customisable shortcuts

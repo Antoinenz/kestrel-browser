@@ -1,8 +1,8 @@
 # Kestrel
 
-A macOS browser that pairs a **Chromium-style interface** (fast tab bar, familiar omnibox, sane profiles) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
+A macOS browser that pairs an interface modelled on **[Helium](https://helium.computer)** (calm, compact, quick) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
 
-> Status: Spike 1. No app code yet, only throwaway test code in `spikes/`. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
+> Status: spikes. The first core code is in `crates/`; the apps in `spikes/` are throwaway tests. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
 
 ## Why this exists
 
@@ -31,6 +31,7 @@ Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visu
 | [10-spike-plan.md](docs/10-spike-plan.md) | Spikes (extensions first) and the measurements that decide go/no-go |
 | [11-research-findings.md](docs/11-research-findings.md) | Resolved research answers, marked Confirmed / Likely / Unknown, and what only a Mac can answer |
 | [12-implementation-plan.md](docs/12-implementation-plan.md) | Build-vs-fork decision, package layout, tab lifecycle, milestones, owner decisions |
+| [13-helium-features.md](docs/13-helium-features.md) | What Helium has, and what Kestrel does with each feature |
 | [spike-results.md](docs/spike-results.md) | What was measured on a real Mac |
 
 ## Research material
