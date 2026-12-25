@@ -10,3 +10,5 @@ pub mod sleep;
 pub mod store;
 pub mod tabs;
 pub mod text;
+
+pub use rusqlite::Error as StoreError;

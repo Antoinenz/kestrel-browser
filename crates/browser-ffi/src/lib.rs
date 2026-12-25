@@ -1,8 +1,10 @@
 //! What the apps can call. Calls are coarse and carry plain data; all decisions stay in `browser-core`.
 
-use browser_core::{bangs, history::History, omnibox, search, sleep};
+mod storage;
+
+use browser_core::{bangs, disk::Disk, history::History, omnibox, search, sleep};
 use std::{
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -50,13 +52,17 @@ pub struct TabUse {
     pub protected: bool,
 }
 
+/// The address bar and history of one profile.
 #[derive(uniffi::Object, Default)]
 pub struct Core {
-    history: Mutex<History>,
+    history: Arc<Mutex<History>>,
+    /// Where visits are kept, and for which profile. Private windows have none.
+    kept: Option<(Arc<Disk>, i64)>,
 }
 
 #[uniffi::export]
 impl Core {
+    /// Keeps nothing on disk. For private windows and tests.
     #[uniffi::constructor]
     pub fn new() -> Self {
         Self::default()
@@ -93,7 +99,12 @@ impl Core {
     }
 
     pub fn record_visit(&self, url: &str, title: &str) {
-        self.history().record(url, title, now());
+        let now = now();
+        self.history().record(url, title, now);
+        if let Some((disk, profile)) = &self.kept {
+            let (profile, url, title) = (*profile, url.to_owned(), title.to_owned());
+            disk.run(move |store| store.visit(profile, &url, &title, now));
+        }
     }
 
     pub fn search_suggestions_url(&self, text: &str) -> String {
@@ -120,6 +131,21 @@ impl Core {
 }
 
 impl Core {
+    fn stored(disk: Arc<Disk>, profile: i64) -> Self {
+        let history = Arc::<Mutex<History>>::default();
+        let filling = Arc::clone(&history);
+        // Visits from now on are written after this has read the file, so none is counted twice.
+        disk.run(move |store| {
+            let mut stored = History::default();
+            store.pages(profile)?.into_iter().for_each(|page| stored.add(page));
+            let mut history = filling.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *history).into_pages().for_each(|page| stored.add(page));
+            *history = stored;
+            Ok(())
+        });
+        Self { history, kept: Some((disk, profile)) }
+    }
+
     fn history(&self) -> MutexGuard<'_, History> {
         self.history.lock().unwrap_or_else(PoisonError::into_inner)
     }

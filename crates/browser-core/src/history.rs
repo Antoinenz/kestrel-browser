@@ -53,8 +53,9 @@ impl History {
             let entry = &mut self.entries[i];
             entry.page.visits += page.visits;
             entry.weight = weight(entry.page.visits);
+            let newer = page.last_visit >= entry.page.last_visit;
             entry.page.last_visit = entry.page.last_visit.max(page.last_visit);
-            if entry.page.title.is_empty() {
+            if entry.page.title.is_empty() || (newer && !page.title.is_empty()) {
                 entry.title = fold(&page.title);
                 entry.page.title = page.title;
             }
@@ -168,6 +169,9 @@ mod tests {
         h.record("https://a.nz/", "", 50);
         h.add(page("https://a.nz/", "Kite", 3, 40));
         h.add(page("https://b.nz/", "Hawk", 1, 10));
+        h.add(page("https://b.nz/", "Harrier", 1, 20));
+        h.add(page("https://b.nz/", "Old", 1, 5));
+        assert_eq!(h.suggest("b.nz", 5, 60), [page("https://b.nz/", "Harrier", 3, 20)]);
         assert_eq!(h.suggest("kite", 5, 60), [page("https://a.nz/", "Kite", 4, 50)]);
         assert_eq!(h.into_pages().count(), 2);
     }
