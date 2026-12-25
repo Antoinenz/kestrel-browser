@@ -1,6 +1,6 @@
 [package]
-name = "kestrel-ffi"
-description = "The small bridge between kestrel-core and the platform apps"
+name = "browser-ffi"
+description = "The small bridge between browser-core and the platform apps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -20,5 +20,5 @@ required-features = ["bindgen"]
 bindgen = ["uniffi/cli"]
 
 [dependencies]
-kestrel-core = { path = "../kestrel-core" }
+browser-core = { path = "../browser-core" }
 uniffi = "0.33"

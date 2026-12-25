@@ -1,6 +1,6 @@
-//! What the apps can call. Calls are coarse and carry plain data; all decisions stay in `kestrel-core`.
+//! What the apps can call. Calls are coarse and carry plain data; all decisions stay in `browser-core`.
 
-use kestrel_core::{history::History, omnibox, search};
+use browser_core::{history::History, omnibox, search};
 use std::{
     sync::{Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},

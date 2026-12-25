@@ -1,5 +1,7 @@
 //! Visited pages and how they rank against typed text. In memory for now; storage comes later.
 
+use crate::text::fold;
+use memchr::memmem::Finder;
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -13,9 +15,12 @@ pub struct Page {
 
 struct Entry {
     page: Page,
-    /// Lowercase address without scheme or `www.`, which is what people type.
+    /// Folded address without scheme or `www.`, which is what people type.
     address: String,
+    /// Folded title.
     title: String,
+    /// How much the number of visits counts. Kept here because searching reads it for every match.
+    weight: f64,
 }
 
 #[derive(Default)]
@@ -31,17 +36,19 @@ impl History {
         if let Some(&i) = self.by_url.get(url) {
             let entry = &mut self.entries[i];
             entry.page.visits += 1;
+            entry.weight = weight(entry.page.visits);
             entry.page.last_visit = now;
             if !title.is_empty() {
                 entry.page.title = title.to_owned();
-                entry.title = title.to_lowercase();
+                entry.title = fold(title);
             }
             return;
         }
         self.by_url.insert(url.to_owned(), self.entries.len());
         self.entries.push(Entry {
             address: typed_form(url),
-            title: title.to_lowercase(),
+            title: fold(title),
+            weight: weight(1),
             page: Page { url: url.to_owned(), title: title.to_owned(), visits: 1, last_visit: now },
         });
     }
@@ -57,7 +64,7 @@ impl History {
     /// The best pages for the typed text. Every word has to match somewhere.
     pub fn suggest(&self, text: &str, limit: usize, now: i64) -> Vec<Page> {
         let text = typed_form(text.trim());
-        let words: Vec<&str> = text.split_whitespace().collect();
+        let words: Vec<Finder> = text.split_whitespace().map(|w| Finder::new(w.as_bytes())).collect();
         if words.is_empty() || limit == 0 {
             return Vec::new();
         }
@@ -65,7 +72,7 @@ impl History {
             .entries
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| Some((match_quality(e, &words)? * frecency(&e.page, now), i)))
+            .filter_map(|(i, e)| Some((match_quality(e, &words)? * e.weight * recency(&e.page, now), i)))
             .collect();
         let order = |a: &(f64, usize), b: &(f64, usize)| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1));
         if best.len() > limit {
@@ -78,36 +85,49 @@ impl History {
 }
 
 fn typed_form(url: &str) -> String {
-    let lower = url.to_lowercase();
+    let lower = fold(url);
     let rest = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://")).unwrap_or(&lower);
     rest.strip_prefix("www.").unwrap_or(rest).to_owned()
 }
 
 /// The start of the address counts most, then the start of a word, then anywhere.
-fn match_quality(entry: &Entry, words: &[&str]) -> Option<f64> {
+fn match_quality(entry: &Entry, words: &[Finder]) -> Option<f64> {
     let mut quality = 1.0;
     for word in words {
-        quality *= if entry.address.starts_with(word) {
+        quality *= if entry.address.as_bytes().starts_with(word.needle()) {
             20.0
-        } else if starts_a_word(&entry.address, word) || starts_a_word(&entry.title, word) {
-            5.0
-        } else if entry.address.contains(word) || entry.title.contains(word) {
-            1.0
         } else {
-            return None;
+            match (best_match(&entry.address, word), best_match(&entry.title, word)) {
+                (None, None) => return None,
+                (Some(true), _) | (_, Some(true)) => 5.0,
+                _ => 1.0,
+            }
         };
     }
     Some(quality)
 }
 
-fn starts_a_word(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(i, _)| text[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric()))
+/// Whether the word is in the text, and if so whether it ever starts a word there.
+fn best_match(text: &str, word: &Finder) -> Option<bool> {
+    let mut found = None;
+    for i in word.find_iter(text.as_bytes()) {
+        // Both sides are valid UTF-8, so a match always begins at a character.
+        if text[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric()) {
+            return Some(true);
+        }
+        found = Some(false);
+    }
+    found
 }
 
-/// Often and recently visited pages first: a visit is worth half as much after 30 days.
-fn frecency(page: &Page, now: i64) -> f64 {
+fn weight(visits: u32) -> f64 {
+    (1.0 + f64::from(visits)).ln()
+}
+
+/// A visit is worth half as much after 30 days.
+fn recency(page: &Page, now: i64) -> f64 {
     let days = (now - page.last_visit).max(0) as f64 / DAY;
-    (1.0 + f64::from(page.visits)).ln() * 0.5_f64.powf(days / 30.0).max(0.01)
+    (-days / 30.0).exp2().max(0.01)
 }
 
 #[cfg(test)]
@@ -177,5 +197,6 @@ mod tests {
         let h = history(&[("https://a.example/", "Māori café", 1, 0)]);
         assert_eq!(urls(&h, "ori").len(), 1);
         assert_eq!(urls(&h, "CAFÉ").len(), 1);
+        assert_eq!(urls(&h, "maori cafe").len(), 1);
     }
 }
