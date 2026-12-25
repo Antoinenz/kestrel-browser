@@ -1,0 +1,292 @@
+//! What stays on disk: history and open windows. One SQLite file for all profiles.
+
+use crate::history::Page;
+use rusqlite::{Connection, OptionalExtension, Result, params};
+use std::path::Path;
+
+/// Each step takes the file from one version to the next. Never change one that has been released, only add.
+const STEPS: &[&str] = &["
+    CREATE TABLE page (
+        profile INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        visits INTEGER NOT NULL,
+        last_visit INTEGER NOT NULL,
+        PRIMARY KEY (profile, url)
+    ) WITHOUT ROWID;
+    CREATE TABLE window (
+        id INTEGER PRIMARY KEY,
+        profile INTEGER NOT NULL,
+        selected INTEGER
+    );
+    CREATE TABLE tab (
+        id INTEGER PRIMARY KEY,
+        window INTEGER NOT NULL REFERENCES window ON DELETE CASCADE,
+        position INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        pinned INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL
+    );
+    CREATE INDEX tab_window ON tab (window);
+    CREATE TABLE tab_state (
+        tab INTEGER PRIMARY KEY REFERENCES tab ON DELETE CASCADE,
+        data BLOB NOT NULL
+    );
+"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedWindow {
+    pub id: i64,
+    pub profile: i64,
+    pub selected: Option<i64>,
+    /// In the order they are shown.
+    pub tabs: Vec<SavedTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedTab {
+    /// Never used twice, also not in another window.
+    pub id: i64,
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+    /// Seconds since 1970.
+    pub last_seen: i64,
+}
+
+pub struct Store {
+    db: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::prepare(Connection::open(path)?)
+    }
+
+    /// For private windows and tests: gone when closed.
+    pub fn in_memory() -> Result<Self> {
+        Self::prepare(Connection::open_in_memory()?)
+    }
+
+    fn prepare(mut db: Connection) -> Result<Self> {
+        // A crash of the app loses nothing. A power cut can lose the last moments, but does not damage the file.
+        db.pragma_update(None, "journal_mode", "wal")?;
+        db.pragma_update(None, "synchronous", "normal")?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        let version: usize = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        // A file from a newer app would lose data if this one wrote to it.
+        if version > STEPS.len() {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        for (i, step) in STEPS.iter().enumerate().skip(version) {
+            let change = db.transaction()?;
+            change.execute_batch(step)?;
+            change.pragma_update(None, "user_version", i + 1)?;
+            change.commit()?;
+        }
+        Ok(Self { db })
+    }
+
+    // MARK: History
+
+    pub fn pages(&self, profile: i64) -> Result<Vec<Page>> {
+        let mut query = self.db.prepare("SELECT url, title, visits, last_visit FROM page WHERE profile = ?")?;
+        let pages = query.query_map([profile], |r| {
+            Ok(Page { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last_visit: r.get(3)? })
+        })?;
+        pages.collect()
+    }
+
+    pub fn save_page(&self, profile: i64, page: &Page) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "INSERT OR REPLACE INTO page (profile, url, title, visits, last_visit) VALUES (?, ?, ?, ?, ?)",
+            )?
+            .execute(params![profile, page.url, page.title, page.visits, page.last_visit])?;
+        Ok(())
+    }
+
+    /// Forgets pages that were last visited in this time, from `start` up to but not including `end`.
+    pub fn forget_pages(&self, profile: i64, start: i64, end: i64) -> Result<usize> {
+        self.db.execute(
+            "DELETE FROM page WHERE profile = ? AND last_visit >= ? AND last_visit < ?",
+            params![profile, start, end],
+        )
+    }
+
+    // MARK: Windows
+
+    pub fn windows(&self) -> Result<Vec<SavedWindow>> {
+        let mut query = self.db.prepare("SELECT id, profile, selected FROM window ORDER BY id")?;
+        let windows = query.query_map([], |r| {
+            Ok(SavedWindow { id: r.get(0)?, profile: r.get(1)?, selected: r.get(2)?, tabs: Vec::new() })
+        })?;
+        let mut windows = windows.collect::<Result<Vec<_>>>()?;
+        let mut query =
+            self.db.prepare("SELECT id, url, title, pinned, last_seen FROM tab WHERE window = ? ORDER BY position")?;
+        for window in &mut windows {
+            let tabs = query.query_map([window.id], |r| {
+                Ok(SavedTab {
+                    id: r.get(0)?,
+                    url: r.get(1)?,
+                    title: r.get(2)?,
+                    pinned: r.get(3)?,
+                    last_seen: r.get(4)?,
+                })
+            })?;
+            window.tabs = tabs.collect::<Result<_>>()?;
+        }
+        Ok(windows)
+    }
+
+    /// Saves the window as it is now. Tabs that are no longer in it are forgotten, with their state, unless
+    /// another window has been saved with them since.
+    pub fn save_window(&mut self, window: &SavedWindow) -> Result<()> {
+        let change = self.db.transaction()?;
+        change.execute(
+            "INSERT INTO window (id, profile, selected) VALUES (?1, ?2, ?3)
+             ON CONFLICT (id) DO UPDATE SET profile = ?2, selected = ?3",
+            params![window.id, window.profile, window.selected],
+        )?;
+        // Every tab that stays gets its new place, so whatever keeps -1 has gone.
+        change.execute("UPDATE tab SET position = -1 WHERE window = ?", [window.id])?;
+        {
+            let mut save = change.prepare_cached(
+                "INSERT INTO tab (id, window, position, url, title, pinned, last_seen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT (id) DO UPDATE SET window = ?2, position = ?3, url = ?4, title = ?5, pinned = ?6, last_seen = ?7",
+            )?;
+            for (position, tab) in window.tabs.iter().enumerate() {
+                let position = i64::try_from(position).unwrap_or(i64::MAX);
+                save.execute(params![tab.id, window.id, position, tab.url, tab.title, tab.pinned, tab.last_seen])?;
+            }
+        }
+        change.execute("DELETE FROM tab WHERE window = ? AND position = -1", [window.id])?;
+        change.commit()
+    }
+
+    pub fn forget_window(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM window WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// What the web engine needs to bring a tab back: its history list, scroll position and form text. Kept
+    /// apart from the tab, because it is larger and changes less often. Ignored if the tab is not saved.
+    pub fn save_state(&self, tab: i64, data: &[u8]) -> Result<()> {
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO tab_state (tab, data) SELECT id, ?2 FROM tab WHERE id = ?1")?
+            .execute(params![tab, data])?;
+        Ok(())
+    }
+
+    pub fn state(&self, tab: i64) -> Result<Option<Vec<u8>>> {
+        self.db.query_row("SELECT data FROM tab_state WHERE tab = ?", [tab], |r| r.get(0)).optional()
+    }
+
+    /// The first tab id that is free. Closed tabs can be opened again under their old id, so the app counts on
+    /// from here and does not ask twice.
+    pub fn next_tab(&self) -> Result<i64> {
+        self.db.query_row("SELECT coalesce(max(id), 0) + 1 FROM tab", [], |r| r.get(0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(url: &str, last_visit: i64) -> Page {
+        Page { url: url.into(), title: "Māori kite".into(), visits: 3, last_visit }
+    }
+
+    fn tab(id: i64) -> SavedTab {
+        SavedTab {
+            id,
+            url: format!("https://example.com/{id}"),
+            title: format!("Tab {id}"),
+            pinned: id == 1,
+            last_seen: 5,
+        }
+    }
+
+    fn window(id: i64, tabs: &[i64]) -> SavedWindow {
+        SavedWindow { id, profile: 1, selected: tabs.first().copied(), tabs: tabs.iter().map(|id| tab(*id)).collect() }
+    }
+
+    #[test]
+    fn pages_come_back_for_their_own_profile() {
+        let store = Store::in_memory().unwrap();
+        store.save_page(1, &page("https://a.nz/", 10)).unwrap();
+        store.save_page(1, &page("https://a.nz/", 20)).unwrap();
+        store.save_page(2, &page("https://b.nz/", 30)).unwrap();
+        assert_eq!(store.pages(1).unwrap(), [page("https://a.nz/", 20)]);
+        assert_eq!(store.pages(2).unwrap(), [page("https://b.nz/", 30)]);
+        assert!(store.pages(3).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_stretch_of_time_can_be_forgotten() {
+        let store = Store::in_memory().unwrap();
+        for (url, time) in [("a", 10), ("b", 20), ("c", 30)] {
+            store.save_page(1, &page(url, time)).unwrap();
+        }
+        store.save_page(2, &page("a", 20)).unwrap();
+        assert_eq!(store.forget_pages(1, 20, 30).unwrap(), 1);
+        assert_eq!(store.pages(1).unwrap().len(), 2);
+        assert_eq!(store.pages(2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn windows_come_back_as_they_were() {
+        let mut store = Store::in_memory().unwrap();
+        let (a, b) = (window(1, &[3, 1, 2]), window(2, &[]));
+        store.save_window(&a).unwrap();
+        store.save_window(&b).unwrap();
+        assert_eq!(store.windows().unwrap(), [a, b.clone()]);
+        assert_eq!(store.next_tab().unwrap(), 4);
+        store.forget_window(1).unwrap();
+        assert_eq!(store.windows().unwrap(), [b]);
+        assert_eq!(store.next_tab().unwrap(), 1);
+    }
+
+    #[test]
+    fn the_state_stays_with_its_tab() {
+        let mut store = Store::in_memory().unwrap();
+        store.save_window(&window(1, &[1, 2, 3])).unwrap();
+        for id in 1..=4 {
+            store.save_state(id, &[id as u8; 3]).unwrap();
+        }
+        assert_eq!(store.state(4).unwrap(), None, "no such tab");
+        // Reordered and one closed.
+        store.save_window(&window(1, &[3, 1])).unwrap();
+        assert_eq!(store.state(1).unwrap(), Some(vec![1; 3]));
+        assert_eq!(store.state(2).unwrap(), None);
+        store.forget_window(1).unwrap();
+        assert_eq!(store.state(3).unwrap(), None);
+    }
+
+    #[test]
+    fn a_tab_can_move_to_another_window() {
+        let mut store = Store::in_memory().unwrap();
+        store.save_window(&window(1, &[1, 2])).unwrap();
+        store.save_state(2, b"state").unwrap();
+        // The new window first, or the tab would be gone in between.
+        store.save_window(&window(2, &[2])).unwrap();
+        store.save_window(&window(1, &[1])).unwrap();
+        assert_eq!(store.windows().unwrap(), [window(1, &[1]), window(2, &[2])]);
+        assert_eq!(store.state(2).unwrap().as_deref(), Some(&b"state"[..]));
+    }
+
+    #[test]
+    fn a_file_is_kept_and_a_newer_one_refused() {
+        let folder = std::env::temp_dir().join(format!("browser-store-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("browser.db");
+        Store::open(&file).unwrap().save_page(1, &page("a", 1)).unwrap();
+        let store = Store::open(&file).unwrap();
+        assert_eq!(store.pages(1).unwrap().len(), 1);
+        store.db.pragma_update(None, "user_version", 99).unwrap();
+        drop(store);
+        assert!(Store::open(&file).is_err());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

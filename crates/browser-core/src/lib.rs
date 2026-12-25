@@ -6,5 +6,6 @@ pub mod history;
 pub mod omnibox;
 pub mod search;
 pub mod sleep;
+pub mod store;
 pub mod tabs;
 pub mod text;
