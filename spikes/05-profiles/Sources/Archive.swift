@@ -106,4 +106,29 @@ import WebKit
             }
         }
     }
+
+    /// Text typed into a form, waking in the same run and after a restart.
+    static func typed(_ args: [String]) async {
+        let store = WKWebsiteDataStore(forIdentifier: Profile.a), file = folder.appending(path: "typed")
+        func wake(_ state: Any) async -> String {
+            let page = Page(store)
+            await page.navigate { $0.interactionState = state }
+            await wait(300)
+            return "'\(await page.js("return document.querySelector('input#name')?.value ?? 'no field'") ?? "-")', at \(await page.js("return scrollY") ?? "-")"
+        }
+        if args[0] == "read" { print("  the same state after a restart: \(await wake(try! Data(contentsOf: file)))"); return }
+        let page = Page(store)
+        await page.load("/article")
+        await page.js("document.querySelector('input#name').value = 'Red kite'; scrollTo(0, 600)")
+        await wait(1500)
+        print("typed text, state taken while the tab is in front: \(await wake(page.web.interactionState!))")
+        // WebKit writes down what was typed when the page leaves the screen.
+        page.web.removeFromSuperview()
+        await wait(300)
+        let state = page.web.interactionState as! Data
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try! state.write(to: file)
+        print("  taken after it left the window: \(await wake(state))")
+        await wait(2000)
+    }
 }

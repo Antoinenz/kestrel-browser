@@ -94,7 +94,6 @@ import WebKit
             }
             table(rows)
         }
-        print("\nprocesses: \(Processes.line())")
         await wait(1000)
         print("files holding A's mark:"); Disk.containing("mark-a").forEach { print("  \($0)") }
         print("files holding the private mark: \(Disk.containing("mark-private"))")

@@ -17,8 +17,9 @@ $s --check-teardown      # removing a profile, and when that is possible
 $s --check-first-call    # crashes on purpose, see the results
 $s --check-cost          # time and memory of one more profile (3 min)
 $s --check-keys          # master keys for WebCrypto
+$s --check-typed         # when a saved session has the text typed into a form
 $s --check-cache         # what is asked again, with different caching headers (5 min)
-$s --check-cache-limit   # writes about 2 GB to find the size limit
+$s --check-cache-limit   # writes about 1 GB to find the size limit (6 min)
 $s --check-archive       # web archives against the disk cache, also with five real sites
 ```
 

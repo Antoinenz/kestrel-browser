@@ -244,7 +244,6 @@ import WebKit
             let context = host.controller.extensionContexts.first
             print("\(name): \(context?.errors.count ?? -1) errors, account.proton.me gets a reply: \(reply ?? "-"), native messages: \(host.messages)")
         }
-        print(Processes.line())
         for h in hosts { h.close() }
     }
     private static var hosts: [ExtensionHost] = []

@@ -47,6 +47,11 @@ import WebKit
         "--check-cache-limit": Cache.checkLimit,
         "--check-archive": Archive.check,
         "--check-keys": Keys.check,
+        "--check-typed": {
+            let site = Site()
+            await site.start()
+            for _ in 1...3 { for step in ["write", "read"] { _ = await Relaunch.step("typed", step) } }
+        },
         "--clean": Cleaning.clean,
     ]
     /// Run in a process of their own by the checks above.
@@ -55,7 +60,7 @@ import WebKit
         "remove-first": Lifecycle.removeFirst, "list-first": Lifecycle.listFirst, "touch-first": Lifecycle.touchFirst, "teardown": Lifecycle.teardown, "release": Lifecycle.release,
         "first-view": Lifecycle.firstView, "views": Lifecycle.views, "spares": Lifecycle.spares,
         "cache-write": Cache.write, "cache-read": Cache.read, "cache-worker": Cache.worker, "fill": Cache.fill, "still-there": Cache.stillThere, "open-pages": Cache.openPages, "back": Cache.back, "empty-default": Cache.emptyDefault,
-        "keys": Keys.step, "archive-write": Archive.write, "archive-read": Archive.read,
+        "keys": Keys.step, "typed": Archive.typed, "archive-write": Archive.write, "archive-read": Archive.read,
     ]
 }
 
