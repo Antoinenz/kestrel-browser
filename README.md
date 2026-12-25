@@ -8,7 +8,10 @@
 
 Kestrel is new and changes quickly. The name may change too.
 
-<!-- TODO: screenshots (docs/screenshots/), one light and one dark -->
+<!-- TODO: one in dark, too -->
+<img src="docs/screenshots/light.png" width="800" alt="A window with four tabs, showing the Wikipedia article about the common kestrel" />
+
+<sub>Photo in the article: Andreas Trepte, <a href="https://creativecommons.org/licenses/by-sa/2.5">CC BY-SA 2.5</a></sub>
 
 </div>
 
