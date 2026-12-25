@@ -98,7 +98,7 @@ extension Tab: WKUIDelegate {
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        let view = WKWebView(frame: webView.bounds, configuration: configuration)
+        let view = PageView(frame: webView.bounds, configuration: configuration)
         view.isInspectable = true
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
@@ -109,8 +109,18 @@ extension Tab: WKUIDelegate {
     /// The pointer moved to another thing in the page. There is no public way to learn where a link leads.
     @objc(_webView:mouseDidMoveOverElement:withFlags:userInfo:)
     func pointer(in view: WKWebView, over element: NSObject, flags: NSEvent.ModifierFlags, info: Any?) {
-        let link = element.responds(to: Selector(("absoluteLinkURL"))) ? element.value(forKey: "absoluteLinkURL") as? URL : nil
-        if self === owner?.selected { owner?.area.showLink(link) }
+        point(at: element)
+        if self === owner?.selected { owner?.area.showLink(pointed.link) }
+    }
+    /// A right click, also in a window that is not in front, where the pointer moves unnoticed.
+    @objc(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:)
+    func menu(in view: WKWebView, proposed menu: NSMenu, element: NSObject, info: Any?, done: @escaping (NSMenu?) -> Void) {
+        if element.responds(to: Selector(("hitTestResult"))), let hit = element.value(forKey: "hitTestResult") as? NSObject { point(at: hit) }
+        done(menu)
+    }
+    private func point(at element: NSObject) {
+        func address(_ key: String) -> URL? { element.responds(to: Selector(key)) ? element.value(forKey: key) as? URL : nil }
+        pointed = (address("absoluteLinkURL"), address("absoluteImageURL"))
     }
     func webViewDidClose(_ webView: WKWebView) { owner?.close(self) }
 

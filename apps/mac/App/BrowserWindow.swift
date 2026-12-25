@@ -1,5 +1,7 @@
 import AppKit
 import BrowserCore
+import SecurityInterface
+import UniformTypeIdentifiers
 import WebKit
 
 /// One window: its tabs, and which page is seen. The core's tab list keeps the order and the selection.
@@ -26,7 +28,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     init(id: Int64, session: Session, profile: OpenProfile, saved: SavedWindow? = nil) {
         (self.id, self.session, self.profile) = (id, session, profile)
-        omnibox = Omnibox(core: profile.core)
+        omnibox = Omnibox(core: profile.core, isPrivate: profile.id == nil)
         list = saved.map { TabList.restore(window: $0) } ?? TabList()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -38,7 +40,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         window.minSize = NSSize(width: 480, height: 320)
         // Private windows are always dark, so nobody takes one for another window.
         if profile.id == nil { window.appearance = NSAppearance(named: .darkAqua) }
-        window.contentView = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list)
+        let root = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list)
+        root.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
+        window.contentView = root
         window.delegate = self
         omnibox.onGo = { [weak self] url, inNewTab in
             guard let self else { return }
@@ -51,7 +55,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
             guard let self, let selected else { return }
             if selected.isReady { area.uncover() } else { selected.hurry() }
         }
-        session.downloads.onChange[id] = { [weak self] in self?.bar.updateDownloads() }
+        session.downloads.onChange[id] = { [weak self] in self?.bar.showDownloads() }
         session.updater?.onChange[id] = { [weak self] in self?.bar.showUpdate() }
 
         let now = Date.now.timeIntervalSince1970
@@ -324,6 +328,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     // MARK: Menu actions
 
+    @objc func duplicateTab(_ sender: Any?) { if let selected { duplicate(selected) } }
+    func duplicate(_ tab: Tab) { if let url = tab.url { open(URLRequest(url: url), from: tab, select: true) } }
     @objc func closeTab(_ sender: Any?) { if let selected { close(selected) } }
     @objc func openLocation(_ sender: Any?) { window.makeFirstResponder(omnibox.field) }
     @objc func findInPage(_ sender: Any?) { find.open() }
@@ -350,6 +356,57 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         let new = min(max(change(selected.zoom), 0.3), 5)
         selected.zoom = abs(new - 1) < 0.02 ? 1 : new
     }
+
+    var isBookmarked: Bool { (selected?.url).map { profile.marks.isBookmarked(url: $0.absoluteString) } ?? false }
+    @objc func bookmarkPage(_ sender: Any?) {
+        guard let selected, let url = selected.url?.absoluteString else { return }
+        if isBookmarked { profile.marks.forgetBookmark(url: url) } else { profile.marks.saveBookmark(url: url, title: selected.title) }
+        session.bookmarksChanged()
+    }
+    func bookmarksChanged() { bar.showStar() }
+    func followSettings() {
+        bar.followSettings()
+        omnibox.followSettings()
+    }
+
+    @objc func copyLink(_ sender: Any?) { copy(selected?.url) }
+    func copy(_ url: URL?) {
+        guard let url else { return }
+        NSPasteboard.general.clearContents()
+        // As an address for apps that know links, and as text for all others.
+        NSPasteboard.general.writeObjects([url as NSURL])
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+    /// The page with its pictures, in one file. A PDF or a picture is downloaded again as it is.
+    @objc func savePage(_ sender: Any?) {
+        guard let tab = selected, let view = tab.webView, let url = tab.url else { return }
+        if tab.isDocument { return download(url) }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.webArchive]
+        panel.nameFieldStringValue = tab.title.replacing("/", with: "-").replacing(":", with: "-")
+        Task {
+            guard await panel.beginSheetModal(for: window) == .OK, let file = panel.url else { return }
+            do {
+                let data = try await withCheckedThrowingContinuation { done in view.createWebArchiveData { done.resume(with: $0) } }
+                try data.write(to: file, options: .atomic)
+            } catch { _ = await NSAlert(error: error).beginSheetModal(for: window) }
+        }
+    }
+    func download(_ url: URL) {
+        guard let view = selected?.webView else { return }
+        Task { session.downloads.add(await view.startDownload(using: URLRequest(url: url))) }
+    }
+    /// There is no public way to open it, only the item in WebKit's own menu.
+    @objc func showInspector(_ sender: Any?) {
+        guard let view = selected?.webView, view.responds(to: Selector(("_inspector"))), let inspector = view.value(forKey: "_inspector") as? NSObject,
+              inspector.responds(to: Selector(("show"))) else { return }
+        inspector.perform(Selector(("show")))
+    }
+    func showCertificate() {
+        guard let trust = selected?.webView?.serverTrust else { return }
+        SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil, contextInfo: nil, trust: trust, message: selected?.url?.host() ?? "")
+    }
+
     @objc func printPage(_ sender: Any?) {
         guard let view = selected?.webView else { return }
         let print = view.printOperation(with: .shared)
@@ -361,6 +418,12 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         let view = selected?.webView
         switch item.action {
         case #selector(findInPage), #selector(findNext), #selector(findPrevious): return view != nil && selected?.trouble == nil
+        case #selector(showInspector), #selector(savePage): return view != nil && selected?.trouble == nil
+        case #selector(copyLink), #selector(duplicateTab): return selected?.url != nil
+        case #selector(deleteData): return profile.id != nil
+        case #selector(bookmarkPage):
+            item.title = isBookmarked ? String(localized: "Remove Bookmark") : Command.bookmark.title
+            return selected?.url != nil
         case #selector(reloadPage), #selector(printPage), #selector(zoomIn), #selector(zoomOut), #selector(zoomReset): return selected?.url != nil
         case #selector(stopPage): return view?.isLoading ?? false
         case #selector(pageBack): return selected?.canGoBack ?? false

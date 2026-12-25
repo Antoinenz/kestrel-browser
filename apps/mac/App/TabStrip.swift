@@ -122,18 +122,6 @@ final class TabStrip: NSView {
     }
 
     func rested(on tab: Tab) { browser.prepare(tab) }
-
-    func menu(for tab: Tab) -> NSMenu {
-        let menu = NSMenu(), browser = browser
-        menu.addItem(.action(tab.isPinned ? String(localized: "Unpin Tab") : String(localized: "Pin Tab")) { browser.pin(tab, !tab.isPinned) })
-        menu.addItem(.separator())
-        menu.addItem(.action(String(localized: "Sleep Tab")) { Task { await browser.sleep([tab]) } })
-        menu.addItem(.action(String(localized: "Sleep Other Tabs")) { Task { await browser.sleep(browser.tabs.filter { $0 !== tab }) } })
-        menu.addItem(.separator())
-        menu.addItem(.action(String(localized: "Close Tab")) { browser.close(tab) })
-        menu.addItem(.action(String(localized: "Close Other Tabs")) { for other in browser.tabs where other !== tab && !other.isPinned { browser.close(other) } })
-        return menu
-    }
 }
 
 final class TabItem: NSView {
@@ -234,6 +222,6 @@ final class TabItem: NSView {
     override func mouseDragged(with event: NSEvent) { strip.pull(event) }
     override func mouseUp(with event: NSEvent) { strip.release() }
     override func otherMouseDown(with event: NSEvent) { if event.buttonNumber == 2 { closeTab() } }
-    override func menu(for event: NSEvent) -> NSMenu? { tab.map(strip.menu(for:)) }
+    override func menu(for event: NSEvent) -> NSMenu? { tab.flatMap { $0.owner?.menu(for: $0) } }
     @objc private func closeTab() { strip.close(self) }
 }

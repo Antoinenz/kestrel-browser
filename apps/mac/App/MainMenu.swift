@@ -6,12 +6,14 @@ enum MainMenu {
         let services = NSMenu()
         let app = menu(name, [
             item(String(localized: "About \(name)"), #selector(NSApplication.orderFrontStandardAboutPanel(_:))),
-            item(String(localized: "Check for Updates…"), #selector(AppDelegate.checkForUpdates)),
+            Command.updates.item,
             item(String(localized: "Update Automatically"), #selector(AppDelegate.toggleAutomaticUpdates)),
             .separator(),
+            Command.settings.item,
+            Command.extensions.item,
             item(String(localized: "Make This the Default Browser…"), #selector(AppDelegate.makeDefault)),
             .separator(),
-            holder(String(localized: "Services"), services),
+            .holder(String(localized: "Services"), services),
             .separator(),
             item(String(localized: "Hide \(name)"), #selector(NSApplication.hide(_:)), "h"),
             item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -20,14 +22,15 @@ enum MainMenu {
             item(String(localized: "Quit \(name)"), #selector(NSApplication.terminate(_:)), "q"),
         ])
         let file = menu(String(localized: "File"), [
-            item(String(localized: "New Tab"), #selector(BrowserWindow.newTab), "t"),
-            item(String(localized: "New Window"), #selector(AppDelegate.newWindow), "n"),
-            item(String(localized: "New Private Window"), #selector(AppDelegate.newPrivateWindow), "n", [.command, .shift]),
-            item(String(localized: "Reopen Closed Tab"), #selector(BrowserWindow.reopenTab), "t", [.command, .shift]),
+            Command.newTab.item, Command.newWindow.item, Command.newPrivateWindow.item,
             item(String(localized: "Open Location…"), #selector(BrowserWindow.openLocation), "l"),
             .separator(),
             item(String(localized: "Close Tab"), #selector(BrowserWindow.closeTab), "w"),
             item(String(localized: "Close Window"), #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+            .separator(),
+            Command.save.item, Command.copyLink.item, Command.downloads.item,
+            .separator(),
+            Command.print.item,
         ])
         let edit = menu(String(localized: "Edit"), [
             item(String(localized: "Undo"), Selector(("undo:")), "z"),
@@ -39,7 +42,7 @@ enum MainMenu {
             item(String(localized: "Paste and Match Style"), #selector(NSTextView.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
             item(String(localized: "Select All"), #selector(NSText.selectAll(_:)), "a"),
             .separator(),
-            item(String(localized: "Find in Page…"), #selector(BrowserWindow.findInPage), "f"),
+            Command.find.item,
             item(String(localized: "Find Next"), #selector(BrowserWindow.findNext), "g"),
             item(String(localized: "Find Previous"), #selector(BrowserWindow.findPrevious), "g", [.command, .shift]),
         ])
@@ -48,9 +51,7 @@ enum MainMenu {
         plus.isHidden = true
         plus.allowsKeyEquivalentWhenHidden = true
         let page = menu(String(localized: "Page"), [
-            item(String(localized: "Back"), #selector(BrowserWindow.pageBack), "["),
-            item(String(localized: "Forward"), #selector(BrowserWindow.pageForward), "]"),
-            item(String(localized: "Reload"), #selector(BrowserWindow.reloadPage), "r"),
+            Command.back.item, Command.forward.item, Command.reload.item,
             item(String(localized: "Stop"), #selector(BrowserWindow.stopPage), "."),
             .separator(),
             item(String(localized: "Zoom In"), #selector(BrowserWindow.zoomIn), "+"),
@@ -58,8 +59,14 @@ enum MainMenu {
             item(String(localized: "Zoom Out"), #selector(BrowserWindow.zoomOut), "-"),
             item(String(localized: "Actual Size"), #selector(BrowserWindow.zoomReset), "0"),
             .separator(),
-            item(String(localized: "Print…"), #selector(BrowserWindow.printPage), "p"),
+            Command.inspector.item,
         ])
+        let history = live(String(localized: "History")) {
+            [Command.history.item, Command.reopenTab.item] + (AppDelegate.shared?.front?.historyItems ?? []) + [.separator(), Command.deleteData.item]
+        }
+        let bookmarks = live(String(localized: "Bookmarks")) {
+            [Command.bookmark.item, Command.bookmarks.item] + (AppDelegate.shared?.front?.bookmarkItems ?? [])
+        }
         let numbers = (1...9).map { n in
             let one = item(n == 9 ? String(localized: "Last Tab") : String(localized: "Tab \(n)"), #selector(BrowserWindow.selectNumber), "\(n)")
             one.tag = n
@@ -68,10 +75,9 @@ enum MainMenu {
         let tabs = menu(String(localized: "Tabs"), [
             item(String(localized: "Next Tab"), #selector(BrowserWindow.nextTab), "\t", .control),
             item(String(localized: "Previous Tab"), #selector(BrowserWindow.previousTab), "\u{19}", [.control, .shift]),
-            item(String(localized: "Pin Tab"), #selector(BrowserWindow.pinTab)),
+            Command.duplicateTab.item, Command.pinTab.item,
             .separator(),
-            item(String(localized: "Sleep Tab"), #selector(BrowserWindow.sleepTab), "s", [.command, .option]),
-            item(String(localized: "Sleep Other Tabs"), #selector(BrowserWindow.sleepOthers), "s", [.command, .option, .shift]),
+            Command.sleepTab.item, Command.sleepOthers.item,
             .separator(),
         ] + numbers)
         let window = menu(String(localized: "Window"), [
@@ -84,8 +90,10 @@ enum MainMenu {
         NSApp.servicesMenu = services
         NSApp.windowsMenu = window
         (NSApp as? BrowserApplication)?.firstMenus = [file, tabs]
+        let help = menu(String(localized: "Help"), [Command.changes.item, Command.problem.item])
+        NSApp.helpMenu = help
         let bar = NSMenu()
-        for menu in [app, file, edit, page, tabs, window] { bar.addItem(holder(menu.title, menu)) }
+        for menu in [app, file, edit, page, history, bookmarks, tabs, window, help] { bar.addItem(.holder(menu.title, menu)) }
         return bar
     }
 
@@ -94,14 +102,24 @@ enum MainMenu {
         item.keyEquivalentModifierMask = flags
         return item
     }
+    /// A menu does not keep its delegate alive, so they are kept here.
+    private static var fillers: [Filler] = []
+    private static func live(_ title: String, _ make: @escaping () -> [NSMenuItem]) -> NSMenu {
+        let menu = NSMenu(title: title), filler = Filler(make)
+        fillers.append(filler)
+        menu.delegate = filler
+        return menu
+    }
     private static func menu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
         let menu = NSMenu(title: title)
         menu.items = items
         return menu
     }
-    private static func holder(_ title: String, _ menu: NSMenu) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        item.submenu = menu
-        return item
-    }
+}
+
+/// Makes the items of a menu in the menu bar when they are needed.
+private final class Filler: NSObject, NSMenuDelegate {
+    private let make: () -> [NSMenuItem]
+    init(_ make: @escaping () -> [NSMenuItem]) { self.make = make }
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.items = make() }
 }

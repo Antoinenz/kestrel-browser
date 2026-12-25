@@ -31,7 +31,10 @@ final class Tab: NSObject {
     private var texts: [Any] = []
     private var lost: [Any] = []
     var typedInFrame = false
-    private var isDocument = false
+    /// A PDF, not a web page.
+    private(set) var isDocument = false
+    /// What the pointer was over last, for the context menu.
+    var pointed: (link: URL?, image: URL?)
     var nextIsDocument = false
     /// Messages the page has shown since it was loaded.
     var dialogs = 0
