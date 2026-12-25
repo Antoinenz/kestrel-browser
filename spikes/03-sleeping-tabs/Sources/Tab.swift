@@ -24,20 +24,31 @@ struct Place {
     for (; e?.parentElement; e = e.parentElement) path.unshift([...e.parentElement.children].indexOf(e));
     return { x: scrollX, y: scrollY, inner, path };
     """
-    /// Done when the page has painted at the old place, or has loaded without it.
-    static let restore = """
+    private static let tools = """
     const frame = () => new Promise(r => requestAnimationFrame(r));
     const box = () => path.reduce((e, i) => e?.children[i], document.documentElement);
-    const there = () => {
-      if (path.length) { const b = box(); if (b) b.scrollTop = inner; return !!b && Math.abs(b.scrollTop - inner) < 2; }
-      return Math.abs(scrollY - y) < 2 && Math.abs(scrollX - x) < 2;
-    };
-    let late = 0;
-    while (document.readyState === 'loading' || !there()) {
-      if (document.readyState === 'complete' && (late ||= performance.now() + (path.length ? 1000 : 0)) <= performance.now()) break;
+    const there = () => path.length ? Math.abs((box()?.scrollTop ?? -9) - inner) < 2 : Math.abs(scrollY - y) < 2 && Math.abs(scrollX - x) < 2;
+    const go = () => { if (path.length) { const b = box(); if (b) b.scrollTop = inner } else scrollTo({ left: x, top: y, behavior: 'instant' }) };
+
+    """
+    /// Many sites load their content late, or scroll to the top themselves once they start. So the old place is
+    /// kept until three seconds after loading, or until the reader does something.
+    static let hold = tools + """
+    let done = false, end = Infinity;
+    for (const e of ['wheel', 'pointerdown', 'keydown', 'touchstart']) addEventListener(e, () => done = true, { capture: true, once: true, passive: true });
+    while (!done && performance.now() < Math.min(end, 15000)) {
+      if (document.readyState === 'complete' && end === Infinity) end = performance.now() + 3000;
+      if (document.readyState !== 'loading' && !there()) go();
       await frame();
     }
-    if (!path.length && !there()) scrollTo(x, y);
+    """
+    /// Done when the page has painted at the old place, or a second after it has loaded without getting there.
+    static let restore = tools + """
+    let late = 0;
+    while (document.readyState === 'loading' || !there()) {
+      if (document.readyState === 'complete' && (late ||= performance.now() + 1000) <= performance.now()) break;
+      await frame();
+    }
     await frame(); await frame();
     """
     var arguments: [String: Any] { ["x": x, "y": y, "inner": inner, "path": path] }
@@ -145,14 +156,20 @@ struct Place {
     private func revealWhenPainted(_ view: WKWebView, _ place: Place) {
         didPaint = false
         watch?.cancel()
+        Task { _ = try? await view.callAsyncJavaScript(Place.hold, arguments: place.arguments, contentWorld: .defaultClient) }
         watch = Task {
             _ = try? await view.callAsyncJavaScript(Place.restore, arguments: place.arguments, contentWorld: .defaultClient)
             didPaint = true
-            // A page that builds itself with scripts is still empty at this point.
-            var settled: ContinuousClock.Instant?
-            while !Task.isCancelled, let picture, !(await picture.resembles(view)) {
-                if !view.isLoading { settled = settled ?? .now }
-                if let settled, ContinuousClock.now - settled > .milliseconds(1000) { break }
+            // A page that builds itself with scripts is still empty at this point. Waiting costs little,
+            // because a click or a scroll shows the page at once.
+            var loaded: ContinuousClock.Instant?, still: ContinuousClock.Instant?
+            while !Task.isCancelled, let picture {
+                let (matches, unchanged) = await picture.compare(view)
+                if matches { break }
+                if !view.isLoading { loaded = loaded ?? .now }
+                still = unchanged ? still ?? .now : nil
+                if let loaded, let still, ContinuousClock.now - max(loaded, still) > .milliseconds(500) { break }
+                if let loaded, ContinuousClock.now - loaded > .milliseconds(2500) { break }
                 try? await Task.sleep(for: .milliseconds(30))
             }
             if !Task.isCancelled { finish() }

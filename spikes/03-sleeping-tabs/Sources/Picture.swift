@@ -8,6 +8,7 @@ import WebKit
     /// which takes one to three frames.
     let surface: IOSurface
     private let thumb: [UInt8]
+    private(set) var lastDifference = 255.0
 
     private init(_ surface: IOSurface, _ thumb: [UInt8]) { (self.surface, self.thumb) = (surface, thumb) }
 
@@ -37,11 +38,15 @@ import WebKit
         return try? await view.takeSnapshot(configuration: c).cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
-    /// Compares two very small versions, so text that moved a little or a changed advert does not matter.
-    func resembles(_ view: WKWebView) async -> Bool {
-        guard let now = await Self.take(of: view, width: 160) else { return false }
-        return Self.difference(thumb, Self.thumb(now)) < 6
+    /// Compares very small versions, so text that moved a little does not matter. A page with a different advert
+    /// never matches, so a page that has stopped changing is good enough too.
+    func compare(_ view: WKWebView) async -> (matches: Bool, unchanged: Bool) {
+        guard let now = await Self.take(of: view, width: 160).map(Self.thumb) else { return (false, false) }
+        defer { last = now }
+        lastDifference = Self.difference(thumb, now)
+        return (lastDifference < 6, last.map { Self.difference($0, now) < 0.5 } ?? false)
     }
+    private var last: [UInt8]?
 
     nonisolated static let grid = (width: 32, height: 20)
 

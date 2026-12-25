@@ -119,6 +119,37 @@ struct Stats: CustomStringConvertible {
         try? Picture.pack(image, as: .png, quality: 1)?.write(to: URL(filePath: folder).appending(path: name + ".png"))
     }
 
+    // MARK: Real sites, over the internet
+
+    func sites() async {
+        await wait(800)
+        for address in ["https://en.wikipedia.org/wiki/Kestrel", "https://duckduckgo.com/?q=kestrel+bird", "https://github.com/imputnet/helium",
+                        "https://www.bbc.com/news", "https://developer.mozilla.org/en-US/docs/Web/API/Window", "https://www.youtube.com/@NASA/videos"] {
+            let tab = await open(URL(string: address)!)
+            await wait(2500)
+            _ = await js(tab, "scrollTo(0, 1200)")
+            await wait(1200)
+            let from = await js(tab, "return scrollY") as? Double ?? -1
+            browser.newTab(nil)
+            while tab.picture == nil { await wait(10) }
+            await wait(500)
+            browser.sleep([tab])
+            while !tab.isAsleep { await wait(5) }
+            await wait(1500)
+            let size = (tab.saved?.session as? Data)?.count ?? 0
+            let start = now()
+            browser.select(tab)
+            while !tab.isReady { await wait(5) }
+            let ready = now() - start
+            let off = tab.picture!.lastDifference
+            let loading = tab.webView!.isLoading
+            await wait(1500)
+            let to = await js(tab, "return scrollY") as? Double ?? -1
+            print(String(format: "%@: live after %.0f ms, differs from its picture by %.1f, %@ loading; scroll %.0f -> %.0f; session %d KB",
+                         tab.webView!.url!.host()!, ready, off, loading ? "still" : "done", from, to, size / 1024))
+        }
+    }
+
     // MARK: Every frame of a switch
 
     func wake() async {
@@ -138,18 +169,14 @@ struct Stats: CustomStringConvertible {
             _ = await js(tab, "(document.getElementById('s') ?? document.scrollingElement).scrollTo(0, 3000)")
             await wait(400)
             print("\n\(page)")
-            var seen: [UInt8]? = recorder.take().last?.look
+            // How the camera sees the page is the standard, not the picture, which has twice the detail.
+            let seen = recorder.take().last?.look
             for way in Way.allCases {
                 var shown: [Double] = [], ready: [Double] = [], busy: [Double] = [], cost: [Double] = [], blank = 0, wrong = 0, total = 0, worst = 0.0
                 for round in 0..<8 {
-                    // How the camera sees the page is the standard, not the picture, which has twice the detail.
-                    if browser.selected !== tab { browser.select(tab); await wait(600) }
-                    _ = recorder.take()
-                    _ = await js(tab, "document.body.style.outline = '1px solid transparent'")
-                    seen = recorder.take().last?.look ?? seen
                     browser.select(other)
                     await wait(way == .live && round % 2 == 1 ? 6000 : 500)
-                    guard tab.picture != nil, let target = seen else { print("no picture"); break }
+                    guard tab.picture != nil, let target = seen else { print("no picture, or the display is off"); break }
                     browser.keepsSpare = way != .cold
                     if way != .live {
                         browser.sleep([tab])
@@ -179,7 +206,9 @@ struct Stats: CustomStringConvertible {
                     }
                 }
                 print("  \(way.rawValue): something to see after \(Stats(shown)) ms, live after \(Stats(ready)) ms, app busy for \(Stats(busy)) ms, picture sent in \(Stats(cost)) ms; "
-                    + "\(total) new frames, \(blank) blank, \(wrong) unlike the picture, largest difference \(Int(worst))")
+                    + "\(total) new frames, \(blank) blank, \(wrong) wrong, largest difference \(Int(worst))")
+                let at = await js(tab, "return (document.getElementById('s') ?? document.scrollingElement).scrollTop") as? Double ?? -1
+                if abs(at - 3000) > 1 { print("  the page is now at \(at), not 3000") }
             }
         }
         await recorder.stop()

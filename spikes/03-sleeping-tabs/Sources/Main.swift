@@ -45,6 +45,7 @@ import WebKit
             case "--check-wake": await checks.wake()
             case "--check-newtab": await checks.newTab()
             case "--check-keys": await checks.keys()
+            case "--check-sites": await checks.sites()
             case "--check-look": await checks.look()
             default: print("unknown check")
             }
