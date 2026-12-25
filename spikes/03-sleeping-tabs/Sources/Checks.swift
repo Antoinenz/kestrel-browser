@@ -185,6 +185,73 @@ struct Stats: CustomStringConvertible {
         await recorder.stop()
     }
 
+    // MARK: Where the time of a new tab goes
+
+    func newTab() async {
+        let site = await PageServer().start()
+        await wait(800)
+        let page = await open(site.appending(path: "article"))
+        var parts: [String: [Double]] = [:]
+        for _ in 0..<30 {
+            browser.select(page)
+            await wait(250)
+            let start = now()
+            browser.mark = { [self] name in parts[name, default: []].append(now() - start) }
+            browser.newTab(nil)
+            parts["9 new tab returned", default: []].append(now() - start)
+            CATransaction.flush()
+            parts["9b drawn", default: []].append(now() - start)
+            browser.mark = nil
+            browser.close(browser.selected!)
+            await wait(50)
+        }
+        for (name, times) in parts.sorted(by: { $0.key < $1.key }) { print("\(name): \(Stats(times)) ms") }
+
+        // The same through the menu, as a key press arrives.
+        let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                     windowNumber: browser.window.windowNumber, context: nil, characters: "t", charactersIgnoringModifiers: "t",
+                                     isARepeat: false, keyCode: 17)!
+        var reached: [Double] = [], returned: [Double] = []
+        for _ in 0..<30 {
+            browser.select(page)
+            await wait(250)
+            let start = now()
+            browser.mark = { [self] name in if name == "1 start" { reached.append(now() - start) } }
+            _ = (NSApp as! BrowserApplication).tabsMenu!.performKeyEquivalent(with: event)
+            returned.append(now() - start)
+            browser.mark = nil
+            if browser.selected !== page { browser.close(browser.selected!) }
+            await wait(50)
+        }
+        print("through the menu: reached after \(Stats(reached)) ms, returned after \(Stats(returned)) ms")
+    }
+
+    /// The same with the app in front and a real key press through the queue. Stops when somebody uses the Mac.
+    func keys() async {
+        let site = await PageServer().start()
+        await wait(800)
+        let page = await open(site.appending(path: "article"))
+        var parts: [String: [Double]] = [:]
+        for _ in 0..<20 {
+            let idle = CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0)!)
+            guard idle > 3, NSApp.isActive, browser.window.isKeyWindow else { print("stopped: in use or not in front"); exit(3) }
+            browser.select(page)
+            await wait(250)
+            let start = now()
+            browser.mark = { [self] name in parts[name, default: []].append(now() - start) }
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                NSApp.postEvent(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: browser.window.windowNumber, context: nil, characters: "t",
+                                                 charactersIgnoringModifiers: "t", isARepeat: false, keyCode: 17)!, atStart: false)
+            }
+            await wait(200)
+            browser.mark = nil
+            if browser.selected !== page { browser.close(browser.selected!) }
+            await wait(50)
+        }
+        for (name, times) in parts.sorted(by: { $0.key < $1.key }) { print("\(name): \(Stats(times)) ms") }
+    }
+
     // MARK: How the window looks
 
     /// Draws the window's own layers to a file, so it works with the display off. The page is its picture.

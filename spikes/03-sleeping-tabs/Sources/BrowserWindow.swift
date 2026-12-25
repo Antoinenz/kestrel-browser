@@ -19,6 +19,7 @@ import WebKit
     var keepsSpare = true
     /// How long the last switch took to hand its picture to the screen, in milliseconds.
     private(set) var pictureCost = 0.0
+    var mark: ((String) -> Void)?
     var configure: ((WKWebView) -> Void)?
 
     init(dataStore: WKWebsiteDataStore) {
@@ -98,9 +99,13 @@ import WebKit
             pictureCost = (CACurrentMediaTime() - start) * 1000
         }
         tab.wake()
+        mark?("1 start")
         showSelected()
+        mark?("5 shown")
         if let old { leave(old) }
+        mark?("6 old page left")
         strip.reload()
+        mark?("7 strip")
     }
 
     private func showSelected() {
@@ -108,9 +113,12 @@ import WebKit
         area.show(selected.webView ?? newTabPage, cover: selected.webView == nil ? nil : selected.picture)
         if selected.webView != nil { newTabPage.removeFromSuperview() }
         if selected.isReady { uncoverWhenPainted(selected) }
+        mark?("2 page area")
         omnibox.field.address = selected.url?.absoluteString ?? ""
         bar.update(for: selected)
+        mark?("3 toolbar")
         window.makeFirstResponder(selected.webView ?? omnibox.field)
+        mark?("4 focus")
     }
 
     /// Even a page that never slept can need a frame or two to paint when it comes back to the window.

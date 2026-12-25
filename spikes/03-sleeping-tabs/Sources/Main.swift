@@ -30,18 +30,21 @@ import WebKit
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let check = args.first { $0.hasPrefix("--check") }
-        // Checks stay behind every other window and never take the keyboard.
-        NSApp.setActivationPolicy(check == nil ? .regular : .accessory)
+        // Checks stay behind every other window and never take the keyboard, apart from the one about keys.
+        let needsFocus = check == nil || check == "--check-keys"
+        NSApp.setActivationPolicy(needsFocus ? .regular : .accessory)
         browser = BrowserWindow(dataStore: check == nil ? .default() : .nonPersistent())
         NSApp.mainMenu = menu()
-        guard let check else { browser.window.makeKeyAndOrderFront(nil); NSApp.activate(); return }
-        browser.window.orderBack(nil)
+        if needsFocus { browser.window.makeKeyAndOrderFront(nil); NSApp.activate() } else { browser.window.orderBack(nil) }
+        guard let check else { return }
         setvbuf(stdout, nil, _IOLBF, 0)
         Task {
             let checks = Checks(browser: browser)
             switch check {
             case "--check-state": await checks.state()
             case "--check-wake": await checks.wake()
+            case "--check-newtab": await checks.newTab()
+            case "--check-keys": await checks.keys()
             case "--check-look": await checks.look()
             default: print("unknown check")
             }
