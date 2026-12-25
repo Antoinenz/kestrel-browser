@@ -20,7 +20,7 @@ final class Session {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         storage = try Storage.open(path: folder.appending(path: "browser.db").path)
         nextTab = try storage.nextTab()
-        main = try storage.profiles().first ?? storage.addProfile(name: String(localized: "Personal"), data: Self.isCheck ? "" : UUID().uuidString)
+        main = try storage.profiles().first ?? storage.addProfile(name: String(localized: "Personal"), data: Self.isCheck ? ProcessInfo.processInfo.environment["CHECK_PROFILE"] ?? "" : UUID().uuidString)
     }
     /// Checks leave nothing in WebKit's folders.
     static let isCheck = CommandLine.arguments.contains { $0.hasPrefix("--check") }

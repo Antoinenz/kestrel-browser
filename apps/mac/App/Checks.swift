@@ -23,6 +23,7 @@ final class Checks {
             case "--check-menus": await checks.menus()
             case "--check-extensions": await checks.extensions()
             case "--check-installed": await checks.installedExtensions()
+            case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
             }
@@ -31,7 +32,7 @@ final class Checks {
     }
 
     private init() async {
-        folder = FileManager.default.temporaryDirectory.appending(path: "browser-check-\(getpid())")
+        folder = FileManager.default.temporaryDirectory.appending(path: "browser-check-\(Self.keptProfile ?? "\(getpid())")")
         site = await TestSite.start()
         session = try! Session(folder: folder)
         session.downloads.elsewhere = folder.appending(path: "Downloads")
@@ -447,6 +448,7 @@ final class Checks {
           badge: async ([, text]) => { await browser.action.setBadgeText({text}); return text },
           options: async () => { await browser.runtime.openOptionsPage(); return 1 },
           keep: async ([, value]) => { await browser.storage.local.set({value}); return (await browser.storage.local.get('value')).value },
+          kept: async () => (await browser.storage.local.get('value')).value ?? 'lost',
         }
         browser.runtime.onMessage.addListener((m, _, reply) => { does[m[0]](m).then(reply, e => reply(String(e))); return true })
         """,
@@ -454,10 +456,43 @@ final class Checks {
         "options.html": "<title>Checker Options</title><body style='font:20px system-ui;margin:40px'>Options",
     ]
 
+    /// Run twice with the same CHECK_PROFILE, a UUID, and the second start must find what the first one saved. Then once
+    /// more with CHECK_REMOVE, which deletes that profile.
+    private func keptExtensions() async {
+        guard let id = Self.keptProfile, let uuid = UUID(uuidString: id) else { return expect(false, "CHECK_PROFILE is a UUID") }
+        let path = folder.appending(path: "Checker"), isFirst = !FileManager.default.fileExists(atPath: path.path)
+        if ProcessInfo.processInfo.environment["CHECK_REMOVE"] != nil {
+            defer { try? FileManager.default.removeItem(at: folder) }
+            // WebKit crashes if this is the first thing it is asked.
+            _ = WKWebView()
+            try? await WKWebsiteDataStore.remove(forIdentifier: uuid)
+            let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            try? FileManager.default.removeItem(at: library.appending(path: "WebKit/\(Bundle.main.bundleIdentifier!)/WebExtensions/\(id)"))
+            return print("removed")
+        }
+        try! FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        for (name, text) in Self.sample { try! Data(text.utf8).write(to: path.appending(path: name)) }
+        let window = session.newWindow(), all = window.profile.extensions!
+        if isFirst { await all.add(path.path, name: "Checker") }
+        // Right away, as when windows come back after a start.
+        window.go(to: site.appending(path: "article"))
+        let tab = window.selected!
+        await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+        expect(all.running.count == 1, "the extension runs \(all.troubles)")
+        expect(await js(tab, "return document.documentElement.dataset.seen") as? String == "yes", "in the first page, too")
+        let answer = isFirst ? await ask(tab, "keep", "still here") : await ask(tab, "kept")
+        expect(answer == "\"still here\"", isFirst ? "it saves something" : "it still has what it saved before the restart \(answer)")
+        // Written a moment later.
+        try? await Task.sleep(for: .seconds(1))
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    private static let keptProfile = ProcessInfo.processInfo.environment["CHECK_PROFILE"]
+
     private func ask(_ tab: Tab, _ what: String...) async -> String {
-        _ = await js(tab, "delete document.documentElement.dataset.answer; dispatchEvent(new CustomEvent('ask', {detail: \(what)}))")
+        func js(_ script: String) async -> Any? { await self.js(tab, script) }
+        _ = await js("delete document.documentElement.dataset.answer; dispatchEvent(new CustomEvent('ask', {detail: \(what)}))")
         for _ in 0..<150 {
-            if let answer = await js(tab, "return document.documentElement.dataset.answer") as? String { return answer }
+            if let answer = await js("return document.documentElement.dataset.answer") as? String { return answer }
             try? await Task.sleep(for: .milliseconds(20))
         }
         return "nothing"
