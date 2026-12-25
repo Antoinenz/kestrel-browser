@@ -73,6 +73,22 @@ import WebKit
     static func checkFirstCall() async {
         for first in ["remove-first", "list-first", "touch-first"] { print("\(first):"); _ = await Relaunch.step(first) }
     }
+    /// WebKit writes a page's file (OPFS) to a temporary copy first. What happens to the copy?
+    static func checkLeftovers() async {
+        func copies() -> [String] { Disk.all().map(\.path).filter { $0.contains("FileSystemWritableStream") } }
+        let site = Site()
+        await site.start()
+        for path in copies() { try? FileManager.default.removeItem(atPath: path) }
+        for _ in 1...3 {
+            let before = copies().count
+            _ = await Relaunch.step("write", "mark-left", "1000", "terminate", quiet: true)
+            let written = copies().count
+            await Profile.reset()
+            await wait(1000)
+            print("copies before \(before), after writing one file and quitting \(written), after removing the profile \(copies().count); files with the mark: \(Disk.containing("mark-left").map { URL(filePath: $0).deletingLastPathComponent().lastPathComponent })")
+        }
+        for path in copies() { try? FileManager.default.removeItem(atPath: path) }
+    }
     static func removeFirst(_ args: [String]) async { print("  \(await remove(Profile.c))") }
     static func listFirst(_ args: [String]) async { print("  listed: \(await listed())") }
     static func touchFirst(_ args: [String]) async { _ = WKWebsiteDataStore.nonPersistent(); print("  after making a private store: \(await remove(Profile.c))") }

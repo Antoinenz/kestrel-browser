@@ -42,6 +42,7 @@ import WebKit
         "--check-private": Lifecycle.checkPrivate,
         "--check-teardown": Lifecycle.checkTeardown,
         "--check-first-call": Lifecycle.checkFirstCall,
+        "--check-leftovers": Lifecycle.checkLeftovers,
         "--check-cost": Lifecycle.checkCost,
         "--check-cache": Cache.check,
         "--check-cache-limit": Cache.checkLimit,

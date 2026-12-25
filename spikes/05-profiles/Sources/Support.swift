@@ -136,7 +136,7 @@ enum Processes {
     }
 }
 
-/// Files that belong to this app's bundle id.
+/// Files that belong to this app, also those its WebKit processes keep in the temporary folders.
 enum Disk {
     static let id = "com.antoinenz.kestrel.spike5"
     static let library = URL.libraryDirectory
@@ -151,7 +151,7 @@ enum Disk {
             if confstr(name, &buffer, buffer.count) > 0 { parents.append(URL(filePath: String(cString: buffer))) }
         }
         return parents.flatMap { parent in
-            ((try? FileManager.default.contentsOfDirectory(atPath: parent.path())) ?? []).filter { $0.hasPrefix(id) }.map { parent.appending(path: $0) }
+            ((try? FileManager.default.contentsOfDirectory(atPath: parent.path())) ?? []).filter { $0.contains(id) }.map { parent.appending(path: $0) }
         }
     }
     static func files(_ url: URL) -> [(path: String, size: Int)] {

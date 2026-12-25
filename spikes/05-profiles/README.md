@@ -14,6 +14,7 @@ $s --check-extensions    # storage and cookies of an extension in two profiles, 
 $s --check-ubol          # start time and memory of uBlock Origin Lite in two profiles (8 min, heavy)
 $s --check-proton        # does Proton Pass start in two profiles? Not signed in
 $s --check-teardown      # removing a profile, and when that is possible
+$s --check-leftovers     # temporary copies that outlive a removed profile
 $s --check-first-call    # crashes on purpose, see the results
 $s --check-cost          # time and memory of one more profile (3 min)
 $s --check-keys          # master keys for WebCrypto
@@ -29,5 +30,7 @@ Afterwards, remove everything the app stored:
 
 ```sh
 $s --clean
-rm -rf ~/Library/{WebKit,Caches,HTTPStorages}/com.antoinenz.kestrel.spike5 ~/Library/HTTPStorages/com.antoinenz.kestrel.spike5.binarycookies
+id=com.antoinenz.kestrel.spike5
+rm -rf ~/Library/{WebKit,Caches,HTTPStorages}/$id ~/Library/HTTPStorages/$id.binarycookies
+rm -rf "$(getconf DARWIN_USER_TEMP_DIR)"*$id* "$(getconf DARWIN_USER_CACHE_DIR)"*$id*
 ```
