@@ -1,0 +1,90 @@
+import AppKit
+import BrowserCore
+
+/// Everything that is open: the windows, the profiles in use, and the database behind them.
+final class Session {
+    let storage: Storage
+    let downloads = Downloads()
+    private let folder: URL
+    private(set) var windows: [BrowserWindow] = []
+    private var profiles: [Int64: OpenProfile] = [:]
+    /// Shared by all private windows and gone with the last one.
+    private weak var privateProfile: OpenProfile?
+    private var nextTab: UInt64
+    private var nextWindow: Int64 = 1
+    private let main: Profile
+
+    init(folder: URL) throws {
+        self.folder = folder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        storage = try Storage.open(path: folder.appending(path: "browser.db").path)
+        nextTab = try storage.nextTab()
+        main = try storage.profiles().first ?? storage.addProfile(name: String(localized: "Personal"), data: Self.isCheck ? "" : UUID().uuidString)
+    }
+    /// Checks leave nothing in WebKit's folders.
+    static let isCheck = CommandLine.arguments.contains { $0.hasPrefix("--check") }
+
+    func newTabID() -> UInt64 {
+        defer { nextTab += 1 }
+        return nextTab
+    }
+
+    var spares: [OpenProfile] { Array(profiles.values) + [privateProfile].compactMap(\.self) }
+
+    private func profile(_ info: Profile) -> OpenProfile {
+        if let open = profiles[info.id] { return open }
+        let new = OpenProfile(info, storage: storage, folder: folder)
+        profiles[info.id] = new
+        return new
+    }
+
+    // MARK: Windows
+
+    /// The windows from the last time. False if there were none.
+    func restore() -> Bool {
+        let known = Dictionary(uniqueKeysWithValues: ((try? storage.profiles()) ?? []).map { ($0.id, $0) })
+        for saved in (try? storage.windows()) ?? [] where !saved.tabs.isEmpty {
+            nextWindow = max(nextWindow, saved.id + 1)
+            add(BrowserWindow(id: saved.id, session: self, profile: profile(known[saved.profile] ?? main), saved: saved))
+        }
+        return !windows.isEmpty
+    }
+
+    @discardableResult func newWindow(isPrivate: Bool = false) -> BrowserWindow {
+        let profile: OpenProfile
+        if isPrivate {
+            profile = privateProfile ?? OpenProfile()
+            privateProfile = profile
+        } else { profile = self.profile(main) }
+        defer { nextWindow += 1 }
+        return add(BrowserWindow(id: nextWindow, session: self, profile: profile))
+    }
+
+    @discardableResult private func add(_ new: BrowserWindow) -> BrowserWindow {
+        // Where the last one was, or a step below another one that is open.
+        if !new.window.setFrameUsingName("Browser") { new.window.center() }
+        if let front = front?.window { new.window.cascadeTopLeft(from: front.cascadeTopLeft(from: .zero)) }
+        windows.append(new)
+        if Self.isCheck { new.window.orderBack(nil) } else { new.window.makeKeyAndOrderFront(nil) }
+        return new
+    }
+
+    /// The window that is used now, or was last.
+    var front: BrowserWindow? {
+        for window in NSApp.orderedWindows { if let found = windows.first(where: { $0.window === window }) { return found } }
+        return windows.last
+    }
+    func remember(_ window: NSWindow) {
+        if !Self.isCheck, window.isVisible, !window.styleMask.contains(.fullScreen) { window.saveFrame(usingName: "Browser") }
+    }
+    func closed(_ window: BrowserWindow) {
+        windows.removeAll { $0 === window }
+        if window.profile.id != nil { storage.forgetWindow(id: window.id) }
+    }
+
+    /// Writes everything down. The windows stay as they are, but their pages may be gone from them.
+    func finish() async {
+        for window in windows { await window.keepEverything() }
+        storage.flush()
+    }
+}

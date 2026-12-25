@@ -1,0 +1,375 @@
+import AppKit
+import BrowserCore
+import WebKit
+
+/// One window: its tabs, and which page is seen. The core's tab list keeps the order and the selection.
+final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
+    let id: Int64
+    let session: Session
+    let profile: OpenProfile
+    let window: NSWindow
+    let omnibox: Omnibox
+    let area = PageArea()
+    private let list: TabList
+    private var all: [UInt64: Tab] = [:]
+    private(set) var tabs: [Tab] = []
+    private(set) var selected: Tab?
+    /// Closed tabs, asleep, for opening them again. The core remembers as many.
+    private var closed: [UInt64] = []
+    private lazy var strip = TabStrip(browser: self)
+    private lazy var bar = Toolbar(browser: self)
+    private lazy var newTabPage = NewTabPage(isPrivate: profile.id == nil)
+    private lazy var message = MessagePage { [weak self] in self?.selected?.reload() }
+    private var leaving: [UInt64: Task<Void, Never>] = [:]
+    private var saving: Task<Void, Never>?
+
+    init(id: Int64, session: Session, profile: OpenProfile, saved: SavedWindow? = nil) {
+        (self.id, self.session, self.profile) = (id, session, profile)
+        omnibox = Omnibox(core: profile.core)
+        list = saved.map { TabList.restore(window: $0) } ?? TabList()
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+                          styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+        super.init()
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
+        window.minSize = NSSize(width: 480, height: 320)
+        // Private windows are always dark, so nobody takes one for another window.
+        if profile.id == nil { window.appearance = NSAppearance(named: .darkAqua) }
+        window.contentView = RootView(strip: strip, bar: bar, content: area, list: omnibox.list)
+        window.delegate = self
+        omnibox.onGo = { [weak self] url, inNewTab in
+            guard let self else { return }
+            if inNewTab { open(URLRequest(url: url), from: selected, select: false) } else { go(to: url) }
+        }
+        omnibox.onLeave = { [weak self] in if let view = self?.selected?.webView { self?.window.makeFirstResponder(view) } }
+        area.onTouch = { [weak self] in
+            guard let self, let selected else { return }
+            if selected.isReady { area.uncover() } else { selected.hurry() }
+        }
+        session.downloads.onChange[id] = { [weak self] in self?.bar.updateDownloads() }
+
+        let now = Date.now.timeIntervalSince1970
+        for tab in saved?.tabs ?? [] {
+            all[tab.id] = Tab(id: tab.id, owner: self, url: URL(string: tab.url), title: tab.title, pinned: tab.pinned, idle: now - Double(tab.lastSeen))
+        }
+        if all.isEmpty { newTab(nil) } else { follow() }
+    }
+
+    func webView() -> WKWebView { profile.webView(size: area.bounds.size) }
+
+    // MARK: Tabs
+
+    /// Shows what the tab list says, after any change to it.
+    private func follow() {
+        tabs = list.order().compactMap { place in
+            let tab = all[place.id]
+            tab?.isPinned = place.pinned
+            return tab
+        }
+        let next = list.selected().flatMap { all[$0] }
+        if let next, next !== selected { show(next) } else { strip.reload() }
+        saveSoon()
+    }
+
+    /// Focus first, draw second: when this returns, the next key press goes to the address field.
+    @objc func newTab(_ sender: Any?) {
+        list.open(id: make().id, from: nil, select: true)
+        follow()
+    }
+    private func make() -> Tab {
+        let tab = Tab(id: session.newTabID(), owner: self)
+        all[tab.id] = tab
+        return tab
+    }
+
+    func open(_ request: URLRequest, from tab: Tab?, select: Bool) {
+        let new = make()
+        new.load(request)
+        list.open(id: new.id, from: tab?.id, select: select)
+        follow()
+    }
+    /// A tab that a page opened itself.
+    func adopt(_ view: WKWebView, from tab: Tab, select: Bool) {
+        let new = make()
+        new.adopt(view)
+        list.open(id: new.id, from: tab.id, select: select)
+        follow()
+    }
+
+    func select(_ tab: Tab) {
+        list.select(id: tab.id)
+        follow()
+    }
+    func move(_ tab: Tab, to index: Int) {
+        list.moveTo(id: tab.id, to: UInt32(index))
+        follow()
+    }
+    func pin(_ tab: Tab, _ pinned: Bool) {
+        list.pin(id: tab.id, pinned: pinned)
+        follow()
+    }
+
+    func close(_ tab: Tab) {
+        guard tabs.contains(tab) else { return }
+        if tabs.count == 1 { return window.performClose(nil) }
+        list.close(id: tab.id)
+        follow()
+        guard tab.url != nil else {
+            tab.drop()
+            all[tab.id] = nil
+            return
+        }
+        closed.append(tab.id)
+        if closed.count > 50 { all[closed.removeFirst()] = nil }
+        tab.webView?.pauseAllMediaPlayback(completionHandler: nil)
+        Task {
+            await leaving[tab.id]?.value
+            await within(.milliseconds(500)) { await tab.note() }
+            // It may have been opened again already.
+            guard !tabs.contains(tab) else { return }
+            tab.webView?.removeFromSuperview()
+            tab.cancelWake()
+            tab.sleep()
+            tab.picture = nil
+        }
+    }
+    @objc func reopenTab(_ sender: Any?) {
+        guard let id = list.reopen() else { return }
+        closed.removeAll { $0 == id }
+        follow()
+    }
+
+    private func show(_ tab: Tab) {
+        let old = selected
+        selected = tab
+        omnibox.dismiss()
+        if let picture = tab.picture, tab.url != nil, tab.trouble == nil {
+            // The picture goes out first. Making a web view takes several frames, and WebKit holds back
+            // the window's drawing while a page returns to it.
+            area.show(nil, cover: picture)
+            strip.reload()
+            CATransaction.flush()
+        }
+        tab.wake()
+        showSelected()
+        if let old { leave(old) }
+        strip.reload()
+    }
+
+    private func showSelected() {
+        guard let selected else { return }
+        let view = selected.webView
+        if let trouble = selected.trouble {
+            message.show(trouble)
+            area.show(message, cover: nil)
+        } else {
+            area.show(view ?? newTabPage, cover: view == nil ? nil : selected.picture)
+            message.removeFromSuperview()
+        }
+        if view != nil || selected.trouble != nil { newTabPage.removeFromSuperview() }
+        if selected.isReady { uncoverWhenPainted(selected) }
+        update(selected)
+        window.makeFirstResponder(selected.trouble != nil ? message : view ?? omnibox.field)
+    }
+
+    private func update(_ tab: Tab) {
+        omnibox.show(tab.url)
+        bar.update(for: tab)
+        window.title = tab.title
+    }
+
+    /// Even a page that never slept can need a frame or two to paint when it comes back to the window.
+    private func uncoverWhenPainted(_ tab: Tab) {
+        guard tab.picture != nil, let view = tab.webView else { return }
+        Task {
+            await within(.seconds(1)) { _ = try? await view.callAsyncJavaScript(Place.twoFrames, contentWorld: .defaultClient) }
+            if tab === selected, tab.isReady { area.uncover() }
+        }
+    }
+
+    /// The old page stays underneath until its picture is taken.
+    private func leave(_ tab: Tab) {
+        guard let view = tab.webView, tabs.contains(tab) else { return }
+        leaving[tab.id] = Task {
+            defer { leaving[tab.id] = nil; packOldPictures() }
+            // A page that hangs never answers.
+            await within(.seconds(2)) {
+                await tab.note()
+                if tab.isReady, let image = await Picture.take(of: view), let picture = await Picture.prepare(image) { tab.picture = picture }
+            }
+            guard tab !== selected else { return }
+            view.removeFromSuperview()
+            keep(tab)
+        }
+    }
+
+    /// The last three tabs keep a picture that can be shown at once.
+    private func packOldPictures() {
+        for tab in tabs.sorted(by: { $0.lastSeen > $1.lastSeen }).dropFirst(3) where tab !== selected {
+            if let picture = tab.picture, !picture.isPacked { Task { await picture.pack() } }
+        }
+    }
+
+    /// The pointer rests on this tab, so a switch is likely. Wakes it behind the current page.
+    func prepare(_ tab: Tab) {
+        if let picture = tab.picture { Task { await picture.unpack() } }
+        guard tab.isAsleep, tab.trouble == nil, tab !== selected else { return }
+        for other in tabs where other !== tab && other !== selected && !other.isReady { other.cancelWake() }
+        tab.wake()
+        if let view = tab.webView { area.hideBehind(view) }
+        strip.reload()
+    }
+
+    func sleep(_ list: [Tab]) async {
+        for tab in list where tab.webView != nil {
+            if tab === selected, let next = tabs.first(where: { $0 !== tab }) { select(next) }
+            guard tab !== selected else { continue }
+            await leaving[tab.id]?.value
+            guard tab.webView != nil, tab !== selected else { continue }
+            if tab.picture == nil {
+                await within(.seconds(2)) { if let image = await Picture.take(of: tab.webView!) { tab.picture = await Picture.prepare(image) } }
+            }
+            guard tab !== selected else { continue }
+            tab.sleep()
+            keep(tab)
+        }
+    }
+
+    // MARK: What tabs tell
+
+    func tabChanged(_ tab: Tab) {
+        guard tabs.contains(tab) else { return }
+        list.update(id: tab.id, url: tab.url?.absoluteString ?? "", title: tab.title)
+        strip.reload()
+        if tab === selected { update(tab) }
+        saveSoon()
+    }
+    /// Its page can be seen now.
+    func tabReady(_ tab: Tab) {
+        if tab === selected { area.uncover() } else { tab.webView?.removeFromSuperview() }
+        strip.reload()
+    }
+    /// It changed between a page and a message.
+    func tabTurned(_ tab: Tab) {
+        if tab === selected { showSelected() }
+        tabChanged(tab)
+    }
+
+    func go(to url: URL) {
+        guard let selected else { return }
+        selected.load(URLRequest(url: url))
+        showSelected()
+        strip.reload()
+    }
+
+    // MARK: Saving
+
+    func storedPage(of tab: Tab) -> SavedPage? { session.storage.state(tab: tab.id).flatMap(SavedPage.init) }
+
+    private func saveSoon() {
+        guard profile.id != nil, saving == nil else { return }
+        saving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { self?.save() }
+        }
+    }
+    private func save() {
+        saving?.cancel()
+        saving = nil
+        guard let profile = profile.id, !tabs.isEmpty else { return }
+        let (now, unix) = (CACurrentMediaTime(), Date.now.timeIntervalSince1970)
+        session.storage.saveWindow(window: SavedWindow(id: id, profile: profile, selected: selected?.id, tabs: tabs.map {
+            SavedTab(id: $0.id, url: $0.url?.absoluteString ?? "", title: $0.url == nil ? "" : $0.title, pinned: $0.isPinned, lastSeen: Int64(unix - now + $0.lastSeen))
+        }))
+    }
+    /// Writes down what brings this tab's page back.
+    private func keep(_ tab: Tab) {
+        guard profile.id != nil, tabs.contains(tab), let data = tab.state else { return }
+        if saving != nil { save() }
+        session.storage.saveState(tab: tab.id, data: data)
+    }
+    /// Before quitting.
+    func keepEverything() async {
+        guard profile.id != nil else { return }
+        if let selected, selected.webView != nil {
+            await within(.milliseconds(500)) { await selected.note() }
+            selected.webView?.removeFromSuperview()
+        }
+        save()
+        for tab in tabs where tab.webView != nil { keep(tab) }
+    }
+
+    // MARK: Window
+
+    func windowWillClose(_ notification: Notification) {
+        saving?.cancel()
+        session.downloads.onChange[id] = nil
+        for tab in all.values { tab.drop() }
+        (all, tabs, selected) = ([:], [], nil)
+        session.closed(self)
+    }
+    func windowDidResize(_ notification: Notification) { session.remember(window) }
+    func windowDidMove(_ notification: Notification) { session.remember(window) }
+    func windowWillEnterFullScreen(_ notification: Notification) { strip.isFullScreen = true }
+    func windowWillExitFullScreen(_ notification: Notification) { strip.isFullScreen = false }
+
+    // MARK: Menu actions
+
+    @objc func closeTab(_ sender: Any?) { if let selected { close(selected) } }
+    @objc func openLocation(_ sender: Any?) { window.makeFirstResponder(omnibox.field) }
+    @objc func reloadPage(_ sender: Any?) { selected?.reload() }
+    @objc func reloadOrStop(_ sender: Any?) { if selected?.isLoading == true { stopPage(sender) } else { reloadPage(sender) } }
+    @objc func stopPage(_ sender: Any?) { selected?.webView?.stopLoading() }
+    @objc func pageBack(_ sender: Any?) { selected?.goBack() }
+    @objc func pageForward(_ sender: Any?) { selected?.webView?.goForward() }
+    @objc func nextTab(_ sender: Any?) { list.step(by: 1); follow() }
+    @objc func previousTab(_ sender: Any?) { list.step(by: -1); follow() }
+    @objc func pinTab(_ sender: Any?) { if let selected { pin(selected, !selected.isPinned) } }
+    @objc func sleepTab(_ sender: Any?) { if let selected { Task { await sleep([selected]) } } }
+    @objc func sleepOthers(_ sender: Any?) { Task { await sleep(tabs.filter { $0 !== selected }) } }
+    @objc func selectNumber(_ sender: NSMenuItem) {
+        if sender.tag == 9, let last = tabs.last { select(last) } else if tabs.indices.contains(sender.tag - 1) { select(tabs[sender.tag - 1]) }
+    }
+    @objc func zoomIn(_ sender: Any?) { zoom { $0 * 1.1 } }
+    @objc func zoomOut(_ sender: Any?) { zoom { $0 / 1.1 } }
+    @objc func zoomReset(_ sender: Any?) { zoom { _ in 1 } }
+    private func zoom(_ change: (CGFloat) -> CGFloat) {
+        guard let selected else { return }
+        let new = min(max(change(selected.zoom), 0.3), 5)
+        selected.zoom = abs(new - 1) < 0.02 ? 1 : new
+    }
+    @objc func printPage(_ sender: Any?) {
+        guard let view = selected?.webView else { return }
+        let print = view.printOperation(with: .shared)
+        print.view?.frame = view.bounds
+        print.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let view = selected?.webView
+        switch item.action {
+        case #selector(reloadPage), #selector(printPage), #selector(zoomIn), #selector(zoomOut), #selector(zoomReset): return selected?.url != nil
+        case #selector(stopPage): return view?.isLoading ?? false
+        case #selector(pageBack): return selected?.canGoBack ?? false
+        case #selector(pageForward): return view?.canGoForward ?? false
+        case #selector(reopenTab): return !closed.isEmpty
+        case #selector(sleepTab), #selector(sleepOthers): return tabs.count > 1
+        case #selector(pinTab):
+            item.title = selected?.isPinned == true ? String(localized: "Unpin Tab") : String(localized: "Pin Tab")
+            return true
+        default: return true
+        }
+    }
+}
+
+/// Waits for the work, but no longer than this. The work itself goes on.
+func within(_ time: Duration, _ work: @escaping () async -> Void) async {
+    await withCheckedContinuation { done in
+        var isWaiting = true
+        let finish = { if isWaiting { isWaiting = false; done.resume() } }
+        Task { await work(); finish() }
+        Task { try? await Task.sleep(for: time); finish() }
+    }
+}

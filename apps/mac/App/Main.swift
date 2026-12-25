@@ -1,0 +1,24 @@
+import AppKit
+
+/// Keys that belong to the browser are handled before the page sees them. Left alone, AppKit offers every
+/// Command key to the focused web view first, which asks the page's process and only then tries the menu.
+final class BrowserApplication: NSApplication {
+    /// Only these menus go first. Pages may still handle copy, find and the rest themselves.
+    /// The menus do the matching, because they know keyboards without Latin letters.
+    var firstMenus: [NSMenu] = []
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
+           firstMenus.contains(where: { $0.performKeyEquivalent(with: event) }) { return }
+        super.sendEvent(event)
+    }
+}
+
+@main struct Main {
+    static func main() {
+        let app = BrowserApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}

@@ -1,0 +1,108 @@
+import BrowserCore
+import WebKit
+
+/// A profile in use: its own cookies and site data, history, icons, and a web view kept ready.
+final class OpenProfile {
+    /// Nothing for private windows, which leave nothing on disk.
+    let id: Int64?
+    let core: Core
+    let store: WKWebsiteDataStore
+    let icons: Icons
+    private let pageKey: PageKey
+    /// A web view with a blank page loaded, so its process is already running.
+    private var spare: WKWebView?
+    private var refill: Task<Void, Never>?
+
+    init(_ info: Profile, storage: Storage, folder: URL) {
+        id = info.id
+        core = storage.core(profile: info.id)
+        store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
+        icons = Icons(folder: folder.appending(path: "Icons/\(info.data)"))
+        pageKey = PageKey(profile: info.data)
+        refillSpare(after: .milliseconds(500))
+    }
+
+    /// For private windows.
+    init() {
+        id = nil
+        core = Core()
+        store = .nonPersistent()
+        icons = Icons(folder: nil)
+        pageKey = PageKey(profile: nil)
+        refillSpare(after: .milliseconds(300))
+    }
+
+    /// For the few things the app asks the web itself: icons and search suggestions. Sends and keeps no cookies.
+    static let web: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.httpCookieStorage = nil
+        c.timeoutIntervalForRequest = 15
+        c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) " + safari]
+        return URLSession(configuration: c)
+    }()
+
+    // MARK: Web views
+
+    func webView(size: NSSize) -> WKWebView {
+        defer { refillSpare(after: .milliseconds(300)) }
+        // While its blank page is still loading, that page can win over the one that is asked for.
+        if let view = spare, !view.isLoading {
+            spare = nil
+            view.setFrameSize(size)
+            return view
+        }
+        let view = make()
+        view.setFrameSize(size)
+        return view
+    }
+
+    /// Gives its memory back when there is little left. The next new page makes another.
+    func dropSpare() {
+        refill?.cancel()
+        spare = nil
+    }
+
+    private func refillSpare(after delay: Duration) {
+        refill?.cancel()
+        refill = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self, spare == nil else { return }
+            spare = make()
+            spare?.loadHTMLString("", baseURL: nil)
+        }
+    }
+
+    private func make() -> WKWebView {
+        let c = WKWebViewConfiguration()
+        c.websiteDataStore = store
+        c.preferences.isElementFullscreenEnabled = true
+        // Pages open tabs only after a click.
+        c.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Like Safari. It also keeps a tab silent that wakes because the pointer rests on it.
+        c.mediaTypesRequiringUserActionForPlayback = .audio
+        c.applicationNameForUserAgent = Self.safari
+        c.userContentController.addUserScript(WKUserScript(source: Place.watchTyping, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+        c.userContentController.add(TypingWatcher(), contentWorld: .defaultClient, name: "typed")
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
+        view.isInspectable = true
+        view.allowsBackForwardNavigationGestures = true
+        view.allowsMagnification = true
+        return view
+    }
+
+    /// Sites look for this and otherwise send pages for old or unknown browsers. Safari's version is macOS's.
+    private static let safari: String = {
+        let system = ProcessInfo.processInfo.operatingSystemVersion
+        let version = system.majorVersion >= 26 ? "\(system.majorVersion).\(system.minorVersion)" : "18.4"
+        return "Version/\(version) Safari/605.1.15"
+    }()
+
+    func masterKey() async -> Data? { await pageKey.value }
+}
+
+/// Hears from frames inside a page that something was typed there.
+private final class TypingWatcher: NSObject, WKScriptMessageHandler {
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        (message.webView?.navigationDelegate as? Tab)?.typedInFrame = true
+    }
+}
