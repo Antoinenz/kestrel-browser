@@ -2,7 +2,7 @@
 
 A macOS browser that pairs a **Chromium-style interface** (fast tab bar, familiar omnibox, sane profiles) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
 
-> Status: planning. No code yet. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
+> Status: Spike 1. No app code yet, only throwaway test code in `spikes/`. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
 
 ## Why this exists
 
@@ -36,6 +36,10 @@ Prior attempts that didn't work: **Orion** (WebKit; buggy, text off-centre, visu
 ## Research material
 
 `reports/` and `research_notes/` hold the raw research behind docs 11 and 12 (the full report and the supporting notes, with source links). Docs 11 and 12 summarise them.
+
+## License
+
+GPL-3.0, Copyright (C) 2026 Antoine Rossi. See [LICENSE](LICENSE).
 
 ## A note on certainty
 
