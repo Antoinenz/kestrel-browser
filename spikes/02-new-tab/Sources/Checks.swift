@@ -85,32 +85,39 @@ final class PageServer {
         await wait(1500)
         let word: [(String, UInt16)] = [("k", 40), ("e", 14), ("s", 1), ("t", 17), ("r", 15), ("e", 14), ("l", 37)]
 
-        for (first, blocked) in [(false, false), (true, false), (false, true), (true, true)] {
-            BrowserApplication.browserKeysFirst = first
-            let tries = blocked ? 15 : 50
-            var delays: [Double] = [], exact = 0, leaked = 0, skipped = 0
-            for _ in 0..<tries {
-                stopIfInUse()
-                guard NSApp.isActive, browser.window.isKeyWindow else { skipped += 1; continue }
-                browser.select(page)
-                _ = try? await page.webView!.evaluateJavaScript("keys = ''; document.getElementById('i').focus(); \(blocked ? "block(600)" : "0"); true")
-                await wait(blocked ? 40 : 30)
-                var ready: Double?
-                let start = CACurrentMediaTime()
-                browser.newTabReady = { ready = ($0 - start) * 1000 }
-                key("t", 17, .command)
-                for (c, code) in word { key(c, code) }
-                while browser.omnibox.field.stringValue != "kestrel", CACurrentMediaTime() - start < 1.5 { await wait(4) }
-                if blocked { await wait(700) }
-                if let ready { delays.append(ready) }
-                if ready != nil, browser.omnibox.field.stringValue == "kestrel" { exact += 1 }
-                let got = try? await page.webView!.evaluateJavaScript("keys") as? String
-                if got?.isEmpty == false { leaked += 1 }
-                for tab in browser.tabs where tab !== page { browser.close(tab) }
+        // Keys that arrive together show who gets them; 60 ms apart is fast typing.
+        for (blocked, gap) in [(false, 0), (false, 60), (true, 0), (true, 60)] {
+            for first in [false, true] {
+                BrowserApplication.browserKeysFirst = first
+                let tries = blocked ? 10 : 20
+                var delays: [Double] = [], exact = 0, leaked = 0
+                for _ in 0..<tries {
+                    stopIfInUse()
+                    guard NSApp.isActive, browser.window.isKeyWindow else { print("stopped: lost the keyboard"); exit(3) }
+                    browser.select(page)
+                    _ = try? await page.webView!.evaluateJavaScript("keys = ''; document.getElementById('i').focus(); \(blocked ? "block(600)" : "0"); true")
+                    await wait(blocked ? 40 : 30)
+                    var ready: Double?
+                    let start = CACurrentMediaTime()
+                    browser.newTabReady = { ready = ($0 - start) * 1000 }
+                    key("t", 17, .command)
+                    for (c, code) in word {
+                        if gap > 0 { await wait(gap) }
+                        key(c, code)
+                    }
+                    let limit = CACurrentMediaTime() + (blocked ? 1 : 0.4)
+                    while browser.omnibox.field.stringValue != "kestrel", CACurrentMediaTime() < limit { await wait(4) }
+                    if blocked { await wait(700) }
+                    if let ready { delays.append(ready) }
+                    if ready != nil, browser.omnibox.field.stringValue == "kestrel" { exact += 1 }
+                    let got = try? await page.webView!.evaluateJavaScript("keys") as? String
+                    if got?.isEmpty == false { leaked += 1 }
+                    for tab in browser.tabs where tab !== page { browser.close(tab) }
+                }
+                print("\(blocked ? "page busy for 600 ms" : "page idle"), keys \(gap == 0 ? "at once" : "\(gap) ms apart"), \(first ? "browser first" : "system default"): "
+                    + "\(exact)/\(tries) typed in full, \(leaked) leaked into the old page")
+                print("  Cmd+T to address field ready: \(Stats(delays)) ms")
             }
-            print("\(first ? "browser first" : "system default"), \(blocked ? "page busy for 600 ms" : "page idle"): "
-                + "\(exact)/\(tries - skipped) typed in full, \(leaked) leaked into the old page, \(skipped) skipped")
-            print("  Cmd+T to address field ready: \(Stats(delays)) ms")
         }
         print("local results per keystroke with 5,000 pages: \(Stats(browser.omnibox.keystrokeCosts)) µs")
     }
