@@ -157,7 +157,9 @@ import WebKit
     static func ubol(_ args: [String]) async {
         if args[0].hasPrefix("fresh") { await Profile.reset() }
         let launched = now()
-        let hosts = [("a", ExtensionHost(Profile.a)), ("b", ExtensionHost(Profile.b))]
+        // `TIE="nothing set"` compares with a controller that is not tied to a profile, as in Spike 1.
+        let tie = ProcessInfo.processInfo.environment["TIE"].flatMap(ExtensionHost.Tie.init) ?? .both
+        let hosts = [("a", ExtensionHost(Profile.a, tie: tie)), ("b", ExtensionHost(Profile.b, tie: tie))]
         var waiting: [(String, Page, Double)] = []
         for (name, host) in hosts {
             let page = host.page()
@@ -169,6 +171,8 @@ import WebKit
             }
         }
         for (_, host) in hosts { await host.pages[0].load("/other") }
+        let watching = Task { await watch(from: launched) }
+        defer { watching.cancel() }
         while !waiting.isEmpty {
             for (i, (name, page, start)) in waiting.enumerated().reversed() {
                 if await advert(page) == "blocked" { print(String(format: "  %@: blocking after %.0f ms", name, now() - start)); waiting.remove(at: i) }
@@ -183,8 +187,22 @@ import WebKit
             var last = rules(), since = now()
             while now() - since < 10_000 { await wait(500); let seen = rules(); if seen != last { last = seen; since = now() } }
             print(String(format: "  rule files stop changing after %.1f s", (since - launched) / 1000))
-        } else { await wait(10_000) }
-        print("  \(Processes.line())")
+        }
+        // By now the background scripts have gone to sleep, so runs can be compared.
+        while now() - launched < 50_000 { await wait(500) }
+        print("  \(Processes.line()); highest for the app \(Int(Processes.peak(getpid()))) MB")
+    }
+    /// With `NOTES=1`: when WebKit compiles the rules, and for which set of rules.
+    private static func watch(from start: Double) async {
+        var last = ""
+        while !Task.isCancelled {
+            let files = [Profile.a, Profile.b].flatMap { id in Disk.files(Disk.extensions(id)).map { (id.uuidString.suffix(1), $0) } }
+            let state = files.filter { $0.1.path.contains("ContentRuleList") }.map { "\($0.0) \(URL(filePath: $0.1.path).lastPathComponent.replacingOccurrences(of: "DeclarativeNetRequest", with: "")) \($0.1.size >> 20) MB" }.sorted()
+                + files.filter { $0.1.path.hasSuffix("State.plist") }.map { "\($0.0) \((NSDictionary(contentsOf: URL(filePath: $0.1.path))?["LastLoadedDeclarativeNetRequestHash"] as? String ?? "-").prefix(6))" }.sorted()
+            let line = state.joined(separator: ", ")
+            if line != last { note(String(format: "%.1f s: ", (now() - start) / 1000) + line); last = line }
+            await wait(200)
+        }
     }
     private static func rules() -> [String] {
         [Profile.a, Profile.b].flatMap { Disk.files(Disk.extensions($0)) }.filter { $0.path.contains("ContentRuleList") }.map { "\($0.path) \($0.size)" }.sorted()

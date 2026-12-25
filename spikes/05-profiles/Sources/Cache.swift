@@ -145,40 +145,86 @@ import WebKit
         await Profile.reset()
         let free = (try? URL.homeDirectory.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity ?? 0
         print("free disk: \(free / 1_000_000_000) GB")
-        _ = await Relaunch.step("fill", "a", "40", "20", "marked")
-        _ = await Relaunch.step("fill", "a", "300", "0")
-        _ = await Relaunch.step("fill", "b", "40", "0")
-        for id in [Profile.a, Profile.b] { print("\(id.uuidString.suffix(1)): \(size(id)) MB") }
-        await site.stop()
-        _ = await Relaunch.step("still-there")
-        await Profile.reset()
-    }
-    static func size(_ id: UUID) -> Int {
-        Disk.files(Disk.library.appending(path: "WebKit/\(Disk.id)/WebsiteDataStore/\(id.uuidString.lowercased())/NetworkCache")).map(\.size).reduce(0, +) / 1_000_000
-    }
-    /// Loads files of 5 MB each. The second number is a limit in MB set on Foundation's own cache, to see if WebKit cares.
-    static func fill(_ args: [String]) async {
-        let id = args[0] == "a" ? Profile.a : Profile.b, limit = Int(args[2])!
-        if limit > 0 { URLCache.shared = URLCache(memoryCapacity: 1_000_000, diskCapacity: limit * 1_000_000) }
-        let page = Page(WKWebsiteDataStore(forIdentifier: id))
-        if args.count > 3 { for i in 0..<20 { await page.load("/page/fresh/old-\(i)") } }
-        await page.load("/other")
-        var sizes: [Int] = []
-        for i in 0..<Int(args[1])! {
-            await page.js("const r = (await fetch(`/big/\(args[0])-\(args[2])-\(i)`)).body.getReader(); while (!(await r.read()).done);")
-            if i % 20 == 19 { await wait(1500); sizes.append(size(id)) }
+        _ = await Relaunch.step("open-pages")
+        for (i, mb) in [40, 40, 80, 160, 320].enumerated() {
+            _ = await Relaunch.step("fill", "a", "5120", "\(mb)", "round\(i)")
+            _ = await Relaunch.step("still-there", "\(i)")
         }
-        print("profile \(args[0]), \(args[1]) files of 5.2 MB\(limit > 0 ? ", URLCache.shared limited to \(limit) MB" : ""); cache in MB after every 20: \(sizes)")
+        _ = await Relaunch.step("fill", "b", "100", "300", "small")
+        _ = await Relaunch.step("fill", "c", "5120", "60", "limited", "20")
+        _ = await Relaunch.step("fill", "default", "5120", "150", "default")
+        await Profile.reset()
+        _ = await Relaunch.step("fill", "a", "5120", "200", "private-setting", "0", "2")
+        for id in [Profile.a, Profile.b, Profile.c] { print("\(id.uuidString.suffix(1)): \(size(id)) MB") }
+        await Profile.reset()
+        _ = await Relaunch.step("empty-default")
+        _ = await Relaunch.step("back")
+        _ = await Relaunch.step("back", "2")
+    }
+    static func size(_ id: UUID?) -> Int {
+        let place = id.map { "WebKit/\(Disk.id)/WebsiteDataStore/\($0.uuidString.lowercased())/NetworkCache" } ?? "Caches/\(Disk.id)/WebKit/NetworkCache"
+        return Disk.files(Disk.library.appending(path: place)).map(\.size).reduce(0, +) / 1_000_000
+    }
+    /// Five groups of 20 small pages, each group to be looked for once.
+    static func openPages(_ args: [String]) async {
+        let page = Page(WKWebsiteDataStore(forIdentifier: Profile.a))
+        for i in 0..<100 { await page.load("/page/fresh/old-\(i)") }
+        await wait(3000)
+        page.close()
+    }
+    /// Loads files until so many MB have gone through. The last argument is a limit in MB for Foundation's own cache, to see if WebKit cares.
+    static func fill(_ args: [String]) async {
+        let id: UUID? = ["a": Profile.a, "b": Profile.b, "c": Profile.c][args[0]], kb = Int(args[1])!, mb = Int(args[2])!
+        if args.count > 4, args[4] != "0" { URLCache.shared = URLCache(memoryCapacity: 1_000_000, diskCapacity: Int(args[4])! * 1_000_000) }
+        if args.count > 5 { setModel(UInt32(args[5])!) }
+        let page = Page(id.map { WKWebsiteDataStore(forIdentifier: $0) } ?? .default())
+        await page.load("/other")
+        var sizes: [Int] = [], number = 0
+        while number * kb < mb * 1000 {
+            let count = max(1, 10_000 / kb)   // at most 10 MB, then a look at the disk
+            await page.js("""
+            for (let i = from; i < from + count; i++) { const r = (await fetch(`/big/${kb}/${name}-${i}`)).body.getReader(); while (!(await r.read()).done); }
+            """, ["from": number, "count": count, "kb": kb, "name": args[3]])
+            number += count
+            await wait(1500)
+            sizes.append(size(id))
+        }
+        print("\(args[0]), \(mb) MB in files of \(kb) KB\(args.count > 5 ? ", private cache model \(args[5])" : args.count > 4 ? ", URLCache.shared limited to \(args[4]) MB" : ""): highest \(sizes.max() ?? 0) MB; along the way: \(sizes)")
+        page.close()
+    }
+    /// Not public. 1 is an app that shows documents, which is what every app gets, 2 is a web browser.
+    static func setModel(_ model: UInt32) {
+        typealias Set = @convention(c) (UnsafeRawPointer, UInt32) -> Void
+        guard let set = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "WKContextSetCacheModel") else { return print("no way to set the cache model") }
+        unsafeBitCast(set, to: Set.self)(Unmanaged.passUnretained(WKWebViewConfiguration().processPool).toOpaque(), model)
+    }
+    /// How many pages WebKit keeps alive in memory for going back.
+    static func back(_ args: [String]) async {
+        if let model = args.first { setModel(UInt32(model)!) }
+        let page = Page(.nonPersistent())
+        for i in 0..<10 {
+            await page.load("/page/fresh/back-\(i)")
+            await page.js("window.alive = true")
+        }
+        var alive: [String] = []
+        for _ in 0..<9 { await page.navigate { $0.goBack() }; alive.append(await page.js("return window.alive ? 'alive' : 'loaded again'") as? String ?? "-") }
+        print("going back 9 times\(args.isEmpty ? "" : ", private cache model \(args[0])"): \(alive)")
         page.close()
     }
     static func stillThere(_ args: [String]) async {
         var left = 0
+        let group = Int(args[0])!
         for i in 0..<20 {
             let page = Page(WKWebsiteDataStore(forIdentifier: Profile.a))
-            await page.load("/page/fresh/old-\(i)", .returnCacheDataDontLoad)
+            await page.load("/page/fresh/old-\(group * 20 + i)", .returnCacheDataDontLoad)
             if page.failure == nil { left += 1 }
             page.close()
         }
-        print("of 20 pages opened before all that, still in the cache: \(left)")
+        print("  of 20 pages opened before that, still in the cache: \(left)")
+    }
+    static func emptyDefault(_ args: [String]) async {
+        await WKWebsiteDataStore.default().removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        await wait(1000)
+        print("default store emptied, cache: \(size(nil)) MB")
     }
 }

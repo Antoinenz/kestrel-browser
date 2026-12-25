@@ -21,6 +21,10 @@ import WebKit
         let args = Array(CommandLine.arguments.dropFirst())
         Task {
             switch args.first {
+            case "--ubol-once":   // for looking closer: `NOTES=1 Spike5 --ubol-once a a ab`
+                let site = Site()
+                await site.start()
+                for profiles in args.dropFirst() { print("\n\(profiles)"); _ = await Relaunch.step("ubol", profiles) }
             case "--step": await steps[args[1]]!(Array(args.dropFirst(2)))
             case let name?: if let check = checks[name] { await check() } else { print("unknown check: \(name)") }
             case nil: print("checks: \(checks.keys.sorted().joined(separator: " "))")
@@ -50,7 +54,7 @@ import WebKit
         "write": Persistence.write, "read": Persistence.read, "ubol": Extensions.ubol, "private": Lifecycle.privateStep,
         "remove-first": Lifecycle.removeFirst, "list-first": Lifecycle.listFirst, "touch-first": Lifecycle.touchFirst, "teardown": Lifecycle.teardown, "release": Lifecycle.release,
         "first-view": Lifecycle.firstView, "views": Lifecycle.views, "spares": Lifecycle.spares,
-        "cache-write": Cache.write, "cache-read": Cache.read, "cache-worker": Cache.worker, "fill": Cache.fill, "still-there": Cache.stillThere,
+        "cache-write": Cache.write, "cache-read": Cache.read, "cache-worker": Cache.worker, "fill": Cache.fill, "still-there": Cache.stillThere, "open-pages": Cache.openPages, "back": Cache.back, "empty-default": Cache.emptyDefault,
         "keys": Keys.step, "archive-write": Archive.write, "archive-read": Archive.read,
     ]
 }

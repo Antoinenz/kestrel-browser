@@ -36,7 +36,7 @@ final class Site: @unchecked Sendable {
     private var listener: NWListener?
     private var hits: [String] = []
     private var number = 0
-    /// Random bytes that no compressor or duplicate check can shrink. Each answer changes the first few.
+    /// 5 MB of random bytes. Each answer changes the first few, so that no two are the same.
     private lazy var noise = Data((0..<(5 << 17)).flatMap { _ in withUnsafeBytes(of: UInt64.random(in: .min ... .max), Array.init) })
 
     func start() async {
@@ -99,8 +99,8 @@ final class Site: @unchecked Sendable {
         case "script": return (200, script + caching!, Data("seen.script = \(number)".utf8))
         case "image": return (200, "Content-Type: image/svg+xml\r\n" + caching!, Data("<svg xmlns='http://www.w3.org/2000/svg' width='50' height='50'><circle r='50'/></svg>".utf8))
         case "data": return (200, text + caching!, Data("\(number)".utf8))
-        case "big":
-            var body = noise
+        case "big":   // /big/<KB>/<name>
+            var body = noise.prefix((Int(parts.count > 1 ? parts[1] : "") ?? 5120) * 1024)
             withUnsafeBytes(of: number) { body.replaceSubrange(0..<8, with: $0) }
             return (200, "Content-Type: application/octet-stream\r\nCache-Control: max-age=86400\r\n", body)
         case "set-cookies":

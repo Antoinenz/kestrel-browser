@@ -105,12 +105,14 @@ enum Profile {
 enum Processes {
     struct One { let kind: String, pid: pid_t, mb: Double }
 
-    static func footprint(_ pid: pid_t) -> Double {
+    static func footprint(_ pid: pid_t) -> Double { usage(pid).map { Double($0.ri_phys_footprint) / 1_048_576 } ?? .nan }
+    static func peak(_ pid: pid_t) -> Double { usage(pid).map { Double($0.ri_lifetime_max_phys_footprint) / 1_048_576 } ?? .nan }
+    private static func usage(_ pid: pid_t) -> rusage_info_v4? {
         var info = rusage_info_v4()
         let ok = withUnsafeMutablePointer(to: &info) { p in
             p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
         }
-        return ok == 0 ? Double(info.ri_phys_footprint) / 1_048_576 : .nan
+        return ok == 0 ? info : nil
     }
 
     private typealias Responsible = @convention(c) (pid_t) -> pid_t
@@ -158,8 +160,14 @@ enum Disk {
         var isFolder: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false), isDirectory: &isFolder) else { return [] }
         if !isFolder.boolValue { return [(url.path(percentEncoded: false), size(url))] }
-        return walk.compactMap { ($0 as? URL) }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }
-            .map { ($0.path(percentEncoded: false), size($0)) }
+        // The cache keeps large answers under two names. The space is only used once.
+        var known = Set<UInt64>()
+        return walk.compactMap { ($0 as? URL) }.filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true }.map {
+            let path = $0.path(percentEncoded: false)
+            var info = stat()
+            let isNew = lstat(path, &info) != 0 || known.insert(info.st_ino).inserted
+            return (path, isNew ? size($0) : 0)
+        }
     }
     static func all() -> [(path: String, size: Int)] { roots().flatMap(files) }
     static func short(_ path: String) -> String { path.replacingOccurrences(of: library.path(percentEncoded: false), with: "") }
