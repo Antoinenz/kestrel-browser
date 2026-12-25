@@ -68,6 +68,7 @@ import WebKit
 @MainActor enum Cleaning {
     /// Removes every store of this app. The folders themselves are left for `rm`, see the README.
     static func clean() async {
+        _ = WKWebsiteDataStore.nonPersistent()   // listing crashes if it is the first use of WebKit
         for id in await WKWebsiteDataStore.allDataStoreIdentifiers {
             do { try await WKWebsiteDataStore.remove(forIdentifier: id); print("removed \(id)") } catch { print("\(id): \(error.localizedDescription)") }
         }

@@ -34,3 +34,5 @@ id=com.antoinenz.kestrel.spike5
 rm -rf ~/Library/{WebKit,Caches,HTTPStorages}/$id ~/Library/HTTPStorages/$id.binarycookies
 rm -rf "$(getconf DARWIN_USER_TEMP_DIR)"*$id* "$(getconf DARWIN_USER_CACHE_DIR)"*$id*
 ```
+
+macOS refuses to delete three empty `com.apple.WebKit.*` folders in the temporary folder. That is fine.
