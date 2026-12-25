@@ -234,6 +234,147 @@ When a page stores an encryption key (at least one of the five sites above does)
 
 **Decision for the real app:** keep the key in the keychain, and sign every build with one stable certificate, as Fidget and Stems do.
 
+## Spike 5: profiles (2026-12-25): passes
+
+**Method:** a small app without an interface in [`spikes/05-profiles`](../spikes/05-profiles/), with a site inside the app that numbers its answers and writes down every request. Each check starts the app again where a restart matters. Same Mac as before, busy with other work, so times are on the high side.
+
+### Profiles share nothing
+
+Marks were left in one web view and looked for in six others. The second tab of the same profile is the control: it has to see them. 3 runs, all the same.
+
+| Left in profile A | A, second tab | Profile B | Default store | Private |
+| --- | --- | --- | --- | --- |
+| Cookies (from script and `HttpOnly`) | seen | no | no | no |
+| localStorage, IndexedDB, Cache Storage, files (OPFS) | seen | no | no | no |
+| Service worker | answers | no | no | no |
+| HTTP cache | used | no | no | no |
+| `BroadcastChannel` message | heard | no | no | no |
+
+- Private windows share with each other if they use the same `nonPersistent()` store, and not if each has its own.
+- A proxy set on one store applies to that profile only.
+- **WebCrypto keys:** WebKit asks the app for a master key for each web view (not a public call), so each profile can have its own. With another key the stored ones cannot be read, and with the right one they can again.
+
+### What is left after quitting
+
+Quitting at once, after 1 s and after 5 s, by `exit`, normally and with `kill -9`, 3 times each: **everything lasting was there every time**.
+
+| Not kept | What to do |
+| --- | --- |
+| Session cookies, which many logins use | Save `httpCookieStore.allCookies()` and set them again before the first page. Works, `HttpOnly` stays |
+| `sessionStorage`, also when the tab's `interactionState` is restored | Nothing found |
+| Text typed into the tab in front | WebKit only adds it to `interactionState` when the page leaves the window. Take the view out first: 3 of 3 kept, otherwise 0 of 3 |
+
+### Private stores
+
+Nothing was found on disk, neither while the page was open nor after quitting, and no file of the app or its WebKit processes had changed (3 runs). Files (OPFS) do not work in them, and neither does the HTTP disk cache.
+
+### Extensions
+
+A controller per profile with `Configuration(identifier:)` works. An extension can be on in one profile and off in another, and its storage is separate.
+
+**Set `defaultWebsiteDataStore` to the profile's store.** Without it:
+- the extension's cookies API reads the default store instead of the profile,
+- the background scripts of two profiles get in each other's way, and only one of them answers.
+
+Proton Pass (not signed in) started in two profiles at once without errors. Both answered `account.proton.me` and sent the native message `environment`.
+
+uBlock Origin Lite with one page open in each of two profiles:
+
+| In | Memory after 50 s | Highest for the app itself | Blocking begins, first time | Later starts |
+| --- | --- | --- | --- | --- |
+| no profile | 88 MB | 24 MB | | |
+| one | 136 MB | **521 MB** | 9 to 13 s | 3.7 s or 12 s |
+| both at once | 164 MB | **898 MB** | 9 to 12 s and 16 to 17 s | 5 to 19 s |
+
+Memory: medians of 3. Times: 2 to 11 starts each. Runs while the Mac was overloaded are left out, there it took up to 28 s.
+
+- **Every start compiles the rules again**, in the app's own process. It is done 12 to 45 s after the start. uBOL changes its set of rules while running, and WebKit then finds that the saved ones do not fit. About every second start has to wait for this. It also happens with a single controller without profiles. Spike 1 measured 0.8 s, probably because it always quit before the change.
+- Each profile has its own compiled copy, 96 to 130 MB. Quitting while it compiles left a file of up to 108 MB behind, and later starts did not remove it.
+
+### Removing a profile
+
+`remove(forIdentifier:)` deletes the whole folder. The error while something still uses the store is `WKWebSiteDataStore` 1, "Data store is in use", and nothing is lost then.
+
+| Closed before | Can be removed after |
+| --- | --- |
+| Pages, or a spare | 20 to 100 ms |
+| **Pages with a service worker** | **10.3 s**, also if the store is emptied first |
+| Extensions, unloaded and their controller released | 60 to 80 ms |
+
+- **Extension data stays.** It is in another folder, and the controller can empty it but not delete it or the compiled rules.
+- **Files that pages write (OPFS) leave a copy behind**, in the temporary folder of WebKit's network process. 3 of 3 outlived removing the profile, and emptying the store does not delete them either.
+- `removeData` of all types works while pages are open. A page then found none of the marks.
+- `fetchAllDataStoreIdentifiers` lists the folders on disk, a moment late for a new store. Private stores and the default one are not in it.
+- **Both calls crash the app if they are the first use of WebKit** (every time). Making any store first avoids it.
+
+### Where it all is
+
+| | In `~/Library/WebKit/<bundle id>/` | In Time Machine backups |
+| --- | --- | --- |
+| Cookies, storage, service workers | `WebsiteDataStore/<uuid>/` | yes |
+| HTTP cache | `WebsiteDataStore/<uuid>/NetworkCache/` | no, WebKit excludes it |
+| Extensions | `WebExtensions/<uuid>/` | yes, with the compiled rules |
+
+### What a profile costs
+
+| | Same profile | Existing profile, not used yet | New profile | Private |
+| --- | --- | --- | --- | --- |
+| First page after starting the app | | 253 ms | 264 ms | 285 ms |
+| One more page | 86 ms | 90 ms | 89 ms | 86 ms |
+| The same with a spare | 15 ms | not measured | 20 ms | 14 ms |
+
+Medians of 8 (first row) and 12. A spare takes 11 MB, no matter if it belongs to the same profile or another. **All profiles share one network process** (7 to 9 MB) and one graphics process.
+
+### The disk cache
+
+What WebKit asks again, for the page and its style, script and picture. 2 runs, all the same.
+
+| The site sends | Opened again | Woken from `interactionState`, also after a restart | The same with the site down |
+| --- | --- | --- | --- |
+| `max-age=3600`, or only `Last-Modified` from weeks ago | nothing | nothing | complete |
+| `max-age=1`, `no-cache` or only `ETag` | asks, gets "not changed" | **nothing** | **complete** |
+| Nothing about caching | all again | only the parts | parts missing |
+| `no-store` | all again | all again | does not load |
+
+- Going back works like waking. Only the last 2 pages stay alive in memory.
+- `returnCacheDataElseLoad` and `returnCacheDataDontLoad` are public and gave the same result as waking.
+- **The limit is about 75 MB per profile**, on a disk with 103 GB free. There is no public way to read or set it, and `URLCache.shared` has no effect. The size can be found by adding up the folder. A private call (`WKContextSetCacheModel`) lifted the limit past 209 MB.
+- Of 20 pages, all were still there after loading 40 MB of other things, 16 after 80 MB, 4 after 160 MB and none after 320 MB.
+- `fetch()` in a page with a service worker skipped the HTTP cache, even when the worker did nothing.
+
+### Web archives compared with the cache
+
+Two runs. "Without the site" means a proxy that does not exist.
+
+| Site | Archive | Making it | Archive without the site | Cache without the site |
+| --- | --- | --- | --- | --- |
+| Wikipedia | 2 MB | 9 to 12 ms | good | does not load |
+| MDN | 3 MB | 315 to 336 ms | good, loose adverts at the top | good, same place |
+| GitHub | 8 MB | 29 ms | good | some parts missing |
+| BBC News | 11 to 19 MB | 25 to 47 ms | good, but bare text with scripts off | good, same place |
+| YouTube | 30 MB | 50 to 55 ms | good at the top, most pictures missing | does not load |
+
+- Loading an archive took 0.2 to 2.3 s. Compressed, they are a third to a fifth of the size.
+- **An archive always loses** the place in the page, typed text and drawings (canvas).
+- **Scripts run again**, as the site itself, so they can read and change its storage. A page that builds itself from an answer of its server ends up empty. With scripts off it stays, but the BBC loses its styles.
+
+**Recommendation:** leave WebKit's cache as it is and use it for waking tabs, where it already helps without any work. Do not promise offline pages from it: it is small, throws pages away at any time, and `no-store` sites are missing. If saved pages are wanted later, make web archives when the user asks, open them in a private store, and keep the picture for sites that do not survive it.
+
+### Decisions
+
+- **Go: one `WKWebsiteDataStore` per profile.**
+- **One `WKWebExtensionController` per open profile**, tied to its store. Load a profile's extensions when its first window opens, one profile after the other, because of the memory for compiling.
+- **One spare, for the active profile only.** Without one, the first page of another profile takes about 0.1 s.
+- **Save session cookies ourselves**, encrypted, because they are logins.
+- **Give each profile its own WebCrypto master key.**
+- **Deleting a profile:** hide it, close its pages, unload its extensions, empty the store, then try to remove it until that works. Delete the extension folder ourselves. At every start, before the first web view, finish what is left and delete old copies of page files (`FileSystemWritableStream*`).
+
+### Not tested
+
+- Two real accounts on one site, and Proton Pass signed in to two profiles.
+- A power cut, a nearly full disk, a Mac without any network, and macOS older than 27.
+- How uBOL's repeated compiling can be avoided. This should be looked at before extensions are built in.
+
 ## Spike 6: when has a page painted? (2026-12-25): answered by Spike 3
 
 **Decision:** two `requestAnimationFrame` calls once the page is back at its place, then a comparison with the picture, at the latest when the loaded page has stopped changing for half a second. No blank or wrong frames in 160 filmed switches. WebKit's private paint signals are not needed.
