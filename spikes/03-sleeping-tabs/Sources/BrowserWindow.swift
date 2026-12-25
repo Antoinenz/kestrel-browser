@@ -10,7 +10,7 @@ import WebKit
     private(set) var selected: Tab?
     private var closed: [URL] = []
     private lazy var strip = TabStrip(browser: self)
-    private lazy var bar = Toolbar(browser: self, field: omnibox.field)
+    private lazy var bar = Toolbar(browser: self, field: omnibox.field, site: omnibox.site)
     let area = PageArea()
     private let newTabPage = NewTabPage()
     private lazy var brokenPage = BrokenPage { [weak self] in self?.reloadPage(nil) }
@@ -272,10 +272,12 @@ import WebKit
 @MainActor final class Toolbar: NSView {
     static let fieldStart = (Look.row + 2) * 3 + 4
     private let field: NSTextField
+    private let site: SiteLabel
     private let box = NSView()
     private var buttons: [NSButton] = []
-    init(browser: BrowserWindow, field: NSTextField) {
+    init(browser: BrowserWindow, field: NSTextField, site: SiteLabel) {
         self.field = field
+        self.site = site
         super.init(frame: .zero)
         box.wantsLayer = true
         box.layer?.cornerRadius = Look.corner
@@ -290,6 +292,8 @@ import WebKit
         }
         addSubview(box)
         box.addSubview(field)
+        box.addSubview(site)
+        site.onChange = { [weak self] in self?.needsLayout = true }
     }
     required init?(coder: NSCoder) { fatalError() }
     func update(for tab: Tab) {
@@ -303,7 +307,8 @@ import WebKit
         for (i, b) in buttons.enumerated() { b.frame = NSRect(x: CGFloat(i) * (Look.row + 2), y: 0, width: Look.row, height: Look.row) }
         box.frame = NSRect(x: Self.fieldStart, y: 0, width: bounds.width - Self.fieldStart, height: Look.row)
         let h = field.intrinsicContentSize.height
-        field.frame = NSRect(x: 10, y: ((Look.row - h) / 2).rounded(), width: box.bounds.width - 20, height: h)
+        site.frame = NSRect(x: 12, y: 0, width: site.width, height: Look.row)
+        field.frame = NSRect(x: 10 + site.width, y: ((Look.row - h) / 2).rounded(), width: box.bounds.width - 20 - site.width, height: h)
     }
 }
 

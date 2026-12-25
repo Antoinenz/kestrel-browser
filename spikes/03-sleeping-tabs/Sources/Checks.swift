@@ -25,6 +25,7 @@ struct Stats: CustomStringConvertible {
         case "--check-keys": await keys()
         case "--check-sites": await sites()
         case "--check-look": await look()
+        case "--check-bangs": await bangs()
         default: print("unknown check")
         }
     }
@@ -109,8 +110,8 @@ struct Stats: CustomStringConvertible {
             browser.newTab(nil)
             await wait(300)
             tab.picture = await Picture.prepare(seen)
-            await tab.sleep()
-            print("  asleep: \(tab.isAsleep), place kept: \(tab.saved.map { "\($0.place.y), inner \($0.place.inner)" } ?? "none")")
+            tab.sleep()
+            print("  asleep: \(tab.isAsleep), place kept: \(tab.saved.map { "\($0.place?.y ?? 0), inner \($0.place?.inner ?? 0)" } ?? "none")")
             await wait(600)
             browser.select(tab)
             let t = now()
@@ -145,7 +146,7 @@ struct Stats: CustomStringConvertible {
             browser.newTab(nil)
             while tab.picture == nil { await wait(10) }
             await wait(500)
-            browser.sleep([tab])
+            await browser.sleep([tab])
             while !tab.isAsleep { await wait(5) }
             await wait(1500)
             let size = (tab.saved?.session as? Data)?.count ?? 0
@@ -191,7 +192,7 @@ struct Stats: CustomStringConvertible {
                     guard tab.picture != nil, let target = seen else { print("no picture, or the display is off"); break }
                     browser.keepsSpare = way != .cold
                     if way != .live {
-                        browser.sleep([tab])
+                        await browser.sleep([tab])
                         while !tab.isAsleep { await wait(5) }
                         await wait(1200)
                     }
@@ -303,7 +304,7 @@ struct Stats: CustomStringConvertible {
         browser.close(browser.tabs[0])
         browser.select(tabs[2])
         await wait(300)
-        browser.sleep([tabs[1]])
+        await browser.sleep([tabs[1]])
         await wait(300)
         browser.select(tabs[0])
         await wait(300)
@@ -311,16 +312,75 @@ struct Stats: CustomStringConvertible {
             browser.window.appearance = NSAppearance(named: name == "dark" ? .darkAqua : .aqua)
             browser.area.show(tabs[0].webView!, cover: tabs[0].picture)
             await wait(300)
-            let root = browser.window.contentView!.superview!
-            root.layoutSubtreeIfNeeded()
-            root.displayIfNeeded()
-            let size = root.bounds.size
-            let c = CGContext(data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8, bytesPerRow: 0,
-                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-            c.scaleBy(x: 2, y: 2)
-            root.layer!.render(in: c)
-            save(c.makeImage()!, "look-" + name)
+            draw("look-" + name)
         }
         print("saved")
+    }
+
+    private func draw(_ name: String) {
+        let root = browser.window.contentView!.superview!
+        root.layoutSubtreeIfNeeded()
+        root.displayIfNeeded()
+        let size = root.bounds.size
+        let c = CGContext(data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8, bytesPerRow: 0,
+                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        c.scaleBy(x: 2, y: 2)
+        root.layer!.render(in: c)
+        save(c.makeImage()!, name)
+    }
+
+    // MARK: Bangs in the address bar
+
+    func bangs() async {
+        let box = browser.omnibox
+        box.suggestsFromWeb = false
+        var went: URL?
+        box.onGo = { went = $0 }
+        func start() { box.dismiss(); box.field.stringValue = ""; browser.window.makeFirstResponder(nil); browser.window.makeFirstResponder(box.field) }
+        func type(_ text: String) { for c in text { box.field.currentEditor()!.insertText(String(c)) } }
+        func press(_ key: Selector) { (box.field.currentEditor() as! NSTextView).doCommand(by: key) }
+        func expect(_ what: String, _ got: String, _ wanted: String) { print("  \(got == wanted ? "ok  " : "BAD ") \(what): \(got)\(got == wanted ? "" : ", not \(wanted)")") }
+        func state() -> String { "[\(box.site.name)] \(box.field.stringValue)" }
+        let enter = #selector(NSResponder.insertNewline(_:)), tab = #selector(NSResponder.insertTab(_:))
+        let delete = #selector(NSResponder.deleteBackward(_:)), down = #selector(NSResponder.moveDown(_:))
+
+        start(); type("!w red kite")
+        expect("bang first", state(), "[Wikipedia] red kite")
+        await wait(300)
+        draw("bang-words")
+        press(enter)
+        expect("Return", went?.absoluteString ?? "nothing", "https://wikipedia.org/w/index.php?search=red+kite")
+        start(); type("red kite !w")
+        expect("bang last, no space", state(), "[] red kite !w")
+        press(enter)
+        expect("Return", went?.absoluteString ?? "nothing", "https://wikipedia.org/w/index.php?search=red+kite")
+        start(); type("red kite !w ")
+        expect("bang last, space", state(), "[Wikipedia] red kite ")
+        start(); type("red kite !wik")
+        await wait(300)
+        draw("bang-list")
+        press(down)
+        print("       first in the list: \(state())")
+        press(tab)
+        expect("Tab takes the bang", box.field.stringValue + (box.site.name.isEmpty ? "|none" : ""), "red kite ")
+        start(); type("!w kite")
+        (box.field.currentEditor() as! NSTextView).setSelectedRange(NSRange(location: 0, length: 0))
+        press(delete)
+        expect("Delete at the start", state(), "[] !w kite")
+        type("ikipedia ")
+        expect("another bang instead", state(), "[Wikipedia] kite")
+        start(); type("!no-such-bang kite")
+        expect("unknown bang", state(), "[] !no-such-bang kite")
+        press(enter)
+        expect("Return", went?.absoluteString ?? "nothing", "https://duckduckgo.com/?q=%21no-such-bang+kite")
+        start(); type("hello! there")
+        expect("ordinary text", state(), "[] hello! there")
+        start(); type("!w "); press(enter)
+        expect("bang alone", went?.absoluteString ?? "nothing", "https://wikipedia.org/")
+        start(); type("!w kite"); box.dismiss()
+        expect("leaving the field", box.site.name, "")
+        box.keystrokeCosts = []
+        for _ in 0..<20 { start(); type("red kite !wik") }
+        print("  each key: \(Stats(box.keystrokeCosts)) µs")
     }
 }

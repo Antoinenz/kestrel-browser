@@ -1,9 +1,10 @@
 #!/bin/sh
 # Builds the Rust core, its Swift bindings and build/Spike3.app with an ad-hoc signature.
+# Give another path to leave the app that is there alone.
 set -eu
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
-app=build/Spike3.app
+app=${1:-build/Spike3.app}
 gen=build/generated
 export MACOSX_DEPLOYMENT_TARGET=15.4
 
