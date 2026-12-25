@@ -50,6 +50,7 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         LSMinimumSystemVersion: $(MACOSX_DEPLOYMENT_TARGET)
         LSFileQuarantineEnabled: true
+        Homepage: $(HOMEPAGE)
         UpdateFeed: $(UPDATE_FEED)
         UpdateKey: $(UPDATE_KEY)
         NSAppTransportSecurity:

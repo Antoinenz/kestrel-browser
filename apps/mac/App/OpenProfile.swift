@@ -5,7 +5,10 @@ import WebKit
 final class OpenProfile {
     /// Nothing for private windows, which leave nothing on disk.
     let id: Int64?
+    let name: String
     let core: Core
+    /// Where its bookmarks are. Private windows use those of the profile they were opened from.
+    let marks: Core
     let store: WKWebsiteDataStore
     let icons: Icons
     private let pageKey: PageKey
@@ -14,8 +17,9 @@ final class OpenProfile {
     private var refill: Task<Void, Never>?
 
     init(_ info: Profile, storage: Storage, folder: URL) {
-        id = info.id
+        (id, name) = (info.id, info.name)
         core = storage.core(profile: info.id)
+        marks = core
         store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
         icons = Icons(folder: folder.appending(path: "Icons/\(info.data)"))
         pageKey = PageKey(file: folder.appending(path: "Keys/\(info.data)"))
@@ -23,8 +27,9 @@ final class OpenProfile {
     }
 
     /// For private windows.
-    init() {
-        id = nil
+    init(marks: Core) {
+        self.marks = marks
+        (id, name) = (nil, String(localized: "Private Window"))
         core = Core()
         store = .nonPersistent()
         icons = Icons(folder: nil)
@@ -83,12 +88,14 @@ final class OpenProfile {
         c.applicationNameForUserAgent = Self.safari
         c.userContentController.addUserScript(WKUserScript(source: Place.watch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         c.userContentController.add(PageWatcher(), contentWorld: .defaultClient, name: "touched")
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
+        let view = PageView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
         #if DEBUG
         // The window of the checks lies behind others, where WebKit would not draw its pages.
         if Session.isCheck { view.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
         #endif
         view.isInspectable = true
+        // For Inspect Element in the context menu.
+        if c.preferences.responds(to: Selector(("_setDeveloperExtrasEnabled:"))) { c.preferences.setValue(true, forKey: "developerExtrasEnabled") }
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         return view

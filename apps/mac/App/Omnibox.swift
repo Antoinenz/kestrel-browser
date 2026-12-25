@@ -15,9 +15,10 @@ final class AddressField: NSTextField {
     var onFocus: ((Bool) -> Void)?
     private var short: String {
         guard let address else { return "" }
-        guard let host = address.host(), !host.isEmpty else { return address.absoluteString }
+        guard !Settings.showsWholeAddress, let host = address.host(), !host.isEmpty else { return address.absoluteString }
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
+    func followSettings() { if currentEditor() == nil { stringValue = short } }
     override func becomeFirstResponder() -> Bool {
         stringValue = address?.absoluteString ?? ""
         let done = super.becomeFirstResponder()
@@ -43,6 +44,8 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     /// The user is done here and wants to be back in the page.
     var onLeave: (() -> Void)?
     private let core: Core
+    /// What is typed there is nobody's business.
+    private let isPrivate: Bool
     private var bang: String?
     private var rows: [Row] = []
     private var choice = 0
@@ -50,8 +53,8 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     private var request: Task<Void, Never>?
     private var isEditing = false
 
-    init(core: Core) {
-        self.core = core
+    init(core: Core, isPrivate: Bool) {
+        (self.core, self.isPrivate) = (core, isPrivate)
         super.init()
         field.placeholderString = String(localized: "Search DuckDuckGo or type an address")
         field.setAccessibilityLabel(String(localized: "Address"))
@@ -72,6 +75,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         if field.address != url { field.address = url }
         warn()
     }
+    func followSettings() { field.followSettings() }
     private func warn() {
         guard bang == nil else { return }
         let host = field.address?.host() ?? ""
@@ -87,7 +91,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         show()
         request?.cancel()
         // Words meant for another site are not DuckDuckGo's business.
-        guard !rows.isEmpty, rows[0].kind == .search, bang == nil, core.resolve(text: typed)?.site == nil,
+        guard Settings.suggestsSearches, !isPrivate, !rows.isEmpty, rows[0].kind == .search, bang == nil, core.resolve(text: typed)?.site == nil,
               !rows.contains(where: { $0.kind == .bang }) else { return }
         let text = typed
         request = Task {
@@ -114,6 +118,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         let bangs = core.matchingBangs(text: text, limit: 6).filter { first.site == nil || $0.site != first.site }
             .map { Row(kind: .bang, text: "!" + $0.trigger, detail: $0.site, url: "") }
         if !bangs.isEmpty || first.site != nil { return [head] + bangs.prefix(5) }
+        guard Settings.suggestsHistory else { return [head] }
         return [head] + core.suggest(text: text, limit: 4).map { Row(kind: .history, text: $0.title.isEmpty ? $0.url : $0.title, detail: $0.url, url: $0.url) }
     }
 

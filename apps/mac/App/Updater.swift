@@ -49,11 +49,6 @@ final class Updater {
 
     // MARK: When to look
 
-    static var isAutomatic: Bool {
-        get { UserDefaults.standard.object(forKey: "updatesAutomatically") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "updatesAutomatically") }
-    }
-
     /// Looks shortly after the start and then every six hours, if the user lets it.
     func start() {
         Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookQuietly() } }
@@ -62,7 +57,7 @@ final class Updater {
     }
     /// Without internet, or in the middle of a release, the next time will do.
     private func lookQuietly() {
-        if Self.isAutomatic { Task { try? await look() } }
+        if Settings.updatesAutomatically { Task { try? await look() } }
     }
 
     /// Gets a newer version ready if there is one.

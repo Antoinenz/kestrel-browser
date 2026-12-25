@@ -16,8 +16,9 @@ final class Downloads: NSObject, WKDownloadDelegate {
     var isRunning: Bool { items.contains { if case .running = $0.state { true } else { false } } }
     /// One per window, by window id.
     var onChange: [Int64: () -> Void] = [:]
+    var folder: URL { elsewhere ?? Settings.downloads }
     /// Checks put files elsewhere.
-    var folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    var elsewhere: URL?
 
     func add(_ download: WKDownload) {
         download.delegate = self
@@ -97,9 +98,13 @@ final class Downloads: NSObject, WKDownloadDelegate {
             }
             menu.addItem(entry)
         }
-        menu.addItem(.separator())
-        menu.addItem(.action(String(localized: "Open Downloads Folder")) { [folder] in NSWorkspace.shared.open(folder) })
-        menu.addItem(.action(String(localized: "Clear List")) { [weak self] in self?.clear() })
+        if !items.isEmpty {
+            menu.addItem(.separator())
+            menu.addItem(.action(String(localized: "Clear List")) { [weak self] in self?.clear() })
+        }
+        let open = Command.downloads.item
+        open.target = NSApp.delegate
+        menu.addItem(open)
         return menu
     }
 }

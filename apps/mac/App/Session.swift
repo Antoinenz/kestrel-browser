@@ -45,7 +45,15 @@ final class Session {
         return windows.contains { $0.profile.id == nil } ? String(localized: "Private windows will be closed.") : nil
     }
 
+    func followSettings() { windows.forEach { $0.followSettings() } }
+    func bookmarksChanged() { windows.forEach { $0.bookmarksChanged() } }
+    /// The one whose history and bookmarks are shown when no window is open, or only a private one.
+    var mainProfile: OpenProfile { profile(main) }
+
     // MARK: Windows
+
+    /// For starting without the windows from the last time.
+    func forgetWindows() { for saved in (try? storage.windows()) ?? [] { storage.forgetWindow(id: saved.id) } }
 
     /// The windows from the last time. False if there were none.
     func restore() -> Bool {
@@ -60,7 +68,7 @@ final class Session {
     @discardableResult func newWindow(isPrivate: Bool = false) -> BrowserWindow {
         let profile: OpenProfile
         if isPrivate {
-            profile = privateProfile ?? OpenProfile()
+            profile = privateProfile ?? OpenProfile(marks: self.profile(main).core)
             privateProfile = profile
         } else { profile = self.profile(main) }
         defer { nextWindow += 1 }

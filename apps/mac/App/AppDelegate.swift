@@ -4,11 +4,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var session: Session!
     private let updater = Updater()
     private var opensAgain = false
+    #if DEBUG
+    func useForChecks(_ session: Session) { self.session = session }
+    #endif
     private var sleeper: Sleeper?
     /// Links that other apps sent before the windows were there.
     private var waiting: [URL] = []
 
-    func applicationWillFinishLaunching(_ notification: Notification) { NSApp.mainMenu = MainMenu.make() }
+    static var shared: AppDelegate? { NSApp.delegate as? AppDelegate }
+    let panels = Panels()
+    var front: BrowserWindow? { session?.front }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Settings.start()
+        NSApp.mainMenu = MainMenu.make()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         #if DEBUG
@@ -21,7 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let folder = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "browser")
         guard let session = open(folder) else { return NSApp.terminate(nil) }
         self.session = session
-        if !session.restore() { session.newWindow() }
+        if !Settings.restoresTabs { session.forgetWindows() }
+        if !Settings.restoresTabs || !session.restore() { session.newWindow() }
         sleeper = Sleeper(session: session)
         updater?.start()
         open(waiting)
@@ -73,7 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Task {
             await session.finish()
             do {
-                if Updater.isAutomatic || opensAgain { try updater?.install(mayAsk: opensAgain) }
+                if Settings.updatesAutomatically || opensAgain { try updater?.install(mayAsk: opensAgain) }
             } catch where opensAgain {
                 // The user is waiting for it. Otherwise the next time will do.
                 tell(String(localized: "The update did not work"), error.localizedDescription)
@@ -120,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         guard let release = updater?.ready?.release else { return }
         tell(String(localized: "New in version \(release.version)"), release.notes)
     }
-    @objc func toggleAutomaticUpdates(_ sender: Any?) { Updater.isAutomatic.toggle() }
+    @objc func toggleAutomaticUpdates(_ sender: Any?) { Settings.updatesAutomatically.toggle() }
 
     private func tell(_ title: String, _ text: String) {
         let alert = NSAlert()
@@ -128,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         alert.informativeText = text
         alert.runModal()
     }
-    private static let version: String = {
+    static let version: String = {
         let info = Bundle.main.infoDictionary ?? [:]
         return String(localized: "Version \(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))")
     }()
@@ -136,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
         case #selector(toggleAutomaticUpdates):
-            item.state = Updater.isAutomatic ? .on : .off
+            item.state = Settings.updatesAutomatically ? .on : .off
             return updater != nil
         case #selector(checkForUpdates): return updater != nil
         default: return true
@@ -147,11 +158,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func newWindow(_ sender: Any?) { session.newWindow() }
     @objc func newPrivateWindow(_ sender: Any?) { session.newWindow(isPrivate: true) }
-    /// These get here only when no window is open.
-    @objc func newTab(_ sender: Any?) { session.newWindow() }
-    @objc func openLocation(_ sender: Any?) { session.newWindow() }
+    /// These get here only when no browser window is in front: there is none, or the settings are.
+    @objc func newTab(_ sender: Any?) { inFront { $0.newTab(nil) } }
+    @objc func openLocation(_ sender: Any?) { inFront { $0.openLocation(nil) } }
+    private func inFront(_ run: (BrowserWindow) -> Void) {
+        guard let front = session.front else { session.newWindow(); return }
+        front.window.makeKeyAndOrderFront(nil)
+        run(front)
+    }
+    @objc func closeTab(_ sender: Any?) { NSApp.keyWindow?.performClose(nil) }
+
+    static var isDefaultBrowser: Bool {
+        URL(string: "https://example.com").flatMap(NSWorkspace.shared.urlForApplication(toOpen:)).flatMap { Bundle(url: $0)?.bundleIdentifier } == Bundle.main.bundleIdentifier
+    }
     @objc func makeDefault(_ sender: Any?) {
         // macOS asks the user itself. Both kinds of address go together in its question.
         NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "http") { _ in }
+    }
+
+    // MARK: The other windows
+
+    @objc func showSettings(_ sender: Any?) {
+        panels.show("Settings", String(localized: "Settings"), size: NSSize(width: 520, height: 640), SettingsView(session: session, updater: updater))
+    }
+    @objc func showExtensions(_ sender: Any?) { showSettings(sender) }
+    @objc func showHistory(_ sender: Any?) { showLibrary(.history, String(localized: "History")) }
+    @objc func showBookmarks(_ sender: Any?) { showLibrary(.bookmarks, String(localized: "Bookmarks")) }
+    private func showLibrary(_ kind: LibraryView.Kind, _ title: String) {
+        // Private windows have no history to show.
+        let profile = session.front.flatMap { $0.profile.id == nil ? nil : $0.profile } ?? session.mainProfile
+        let view = LibraryView(kind: kind, profile: profile, open: { [weak self] url, inNewTab in
+            self?.inFront { front in
+                if inNewTab { front.open(URLRequest(url: url), from: nil, select: true) } else { front.go(to: url) }
+            }
+        }, changed: { [weak self] in self?.session.bookmarksChanged() })
+        panels.show(title, title, size: NSSize(width: 620, height: 640), view)
+    }
+    @objc func openDownloads(_ sender: Any?) { NSWorkspace.shared.open(session.downloads.folder) }
+
+    private static let home = Bundle.main.object(forInfoDictionaryKey: "Homepage") as? String ?? ""
+    @objc func showChanges(_ sender: Any?) { visit("/releases") }
+    @objc func reportProblem(_ sender: Any?) { visit("/issues/new") }
+    private func visit(_ path: String) {
+        guard let url = URL(string: Self.home + path) else { return }
+        inFront { $0.open(URLRequest(url: url), from: nil, select: true) }
     }
 }

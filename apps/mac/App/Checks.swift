@@ -18,7 +18,11 @@ final class Checks {
         setvbuf(stdout, nil, _IOLBF, 0)
         Task {
             let checks = await Checks()
-            if name == "--check-update" { await checks.update() } else { await checks.run() }
+            switch name {
+            case "--check-update": await checks.update()
+            case "--check-menus": await checks.menus()
+            default: await checks.run()
+            }
             exit(checks.failures == 0 ? 0 : 1)
         }
     }
@@ -27,7 +31,7 @@ final class Checks {
         folder = FileManager.default.temporaryDirectory.appending(path: "browser-check-\(getpid())")
         site = await TestSite.start()
         session = try! Session(folder: folder)
-        session.downloads.folder = folder.appending(path: "Downloads")
+        session.downloads.elsewhere = folder.appending(path: "Downloads")
         try! FileManager.default.createDirectory(at: session.downloads.folder, withIntermediateDirectories: true)
     }
 
@@ -282,13 +286,133 @@ final class Checks {
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
-    private func picture(_ window: BrowserWindow, _ name: String) async {
+    // MARK: Menus
+
+    private func names(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.view == nil ? $0.title : "(view)" } }
+    /// Items that do nothing when they are chosen.
+    private func dead(_ menu: NSMenu) -> [String] {
+        menu.items.flatMap { item -> [String] in
+            if let sub = item.submenu { return dead(sub) }
+            if item.isSeparatorItem || item.view != nil || item.isSectionHeader { return [] }
+            guard let action = item.action else { return [item.title] }
+            return (item.target ?? NSApp.target(forAction: action) as AnyObject?)?.responds(to: action) == true ? [] : [item.title]
+        }
+    }
+    private func choose(_ title: String, in menu: NSMenu?) {
+        guard let item = menu?.items.first(where: { $0.title == title }), let action = item.action else { return expect(false, "there is an item “\(title)”") }
+        _ = item.target?.perform(action, with: item)
+    }
+
+    /// What a right click in the page would show. The menu itself is emptied before it opens, so nothing appears on screen.
+    /// Each click gets a new window, because WebKit waits for the end of a menu that never opened.
+    private func rightClick(on selector: String, first script: String = "") async -> (BrowserWindow, NSMenu)? {
+        let window = session.newWindow()
+        window.go(to: site.appending(path: "article"))
+        for _ in 0..<200 where window.selected?.title != "Article" || window.selected?.isLoading == true { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await js(window.selected, script)
+        guard let view = window.selected?.webView as? PageView,
+              let at = await js(window.selected, "const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x + 5, r.y + r.height / 2]") as? [Double] else { return nil }
+        let point = view.convert(NSPoint(x: at[0], y: view.isFlipped ? at[1] : view.bounds.height - at[1]), to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        PageView.caught = nil
+        view.mouseMoved(with: event(.mouseMoved))
+        try? await Task.sleep(for: .milliseconds(200))
+        view.rightMouseDown(with: event(.rightMouseDown))
+        view.rightMouseUp(with: event(.rightMouseUp))
+        for _ in 0..<150 where PageView.caught == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        guard let menu = PageView.caught else { return nil }
+        print("      ", names(menu).joined(separator: " | "))
+        return (window, menu)
+    }
+
+    private func menus() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = session.newWindow(), core = window.profile.core
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        expect(dead(window.menu()).isEmpty, "every item leads somewhere in an empty tab \(dead(window.menu()))")
+        window.go(to: site.appending(path: "article"))
+        let tab = window.selected!
+        await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+        await until("it is in the history") { core.recentPages(text: "", limit: 5).count == 1 }
+
+        // The three dots
+        let menu = window.menu()
+        print("      ", names(menu).joined(separator: " | "))
+        expect(dead(menu).isEmpty, "every item leads somewhere with a page \(dead(menu))")
+        expect(["New Tab", "New Window", "New Private Window", "History", "Downloads", "Bookmarks", "Extensions…", "Settings…"].allSatisfy(names(menu).contains), "the menu has what belongs there")
+        for (name, other) in [("site", window.siteMenu()), ("profile", window.profileMenu()), ("tab", window.menu(for: tab)), ("extensions", window.extensionsMenu())] {
+            expect(!other.items.isEmpty && dead(other).isEmpty, "so do the items of the \(name) menu: \(names(other).joined(separator: " | "))")
+        }
+        let bar = NSApp.mainMenu!.items.compactMap(\.submenu)
+        for menu in bar { menu.delegate?.menuNeedsUpdate?(menu) }
+        let able: [NSObject] = [window, window.window, window.window.contentView!, NSApp, AppDelegate.shared!, NSTextView()]
+        let lost = bar.flatMap(\.items).filter { item in item.action.map { a in item.target == nil && !able.contains { $0.responds(to: a) } } ?? false }.map(\.title)
+        expect(lost.filter { !["Undo", "Redo"].contains($0) }.isEmpty, "and those of the menu bar \(lost)")
+        print("      ", bar.last { $0.title == "Window" }!.items.filter { !$0.keyEquivalent.isEmpty }.map { "\($0.title) \($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent) \($0.isHidden) \($0.isAlternate)" })
+        let keys = bar.flatMap(\.items).filter { !$0.keyEquivalent.isEmpty && !$0.isHidden }.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }
+        expect(Set(keys).count == keys.count, "no key is used twice \(Dictionary(grouping: keys) { $0 }.filter { $1.count > 1 }.keys)")
+
+        // A right click
+        if let (_, page) = await rightClick(on: ".b") {
+            expect(Set(["New Private Window", "Extensions…", "Settings…"]).isSubset(of: names(page)), "a right click on a page shows the browser's items")
+            expect(names(page).last == "Inspect Element", "and WebKit's own at the end")
+        } else { expect(false, "a right click opens a menu") }
+        if let (other, link) = await rightClick(on: "#blank") {
+            choose("Open Link in New Tab", in: link)
+            await until("a link opens in a new tab behind this one") { other.tabs.count == 2 && other.tabs[1].title == "Other" && other.selected === other.tabs[0] }
+            expect(names(link).suffix(2).first.map { !$0.isEmpty } ?? false && link.items.contains { $0.submenu?.items.contains { $0.title == "Settings…" } == true }, "a link's menu has the browser's items in a submenu")
+        } else { expect(false, "a right click on a link opens a menu") }
+        if let (_, file) = await rightClick(on: "#file") {
+            choose("Download Linked File", in: file)
+            await until("a link is downloaded") { FileManager.default.fileExists(atPath: self.session.downloads.folder.appending(path: "notes.txt").path) }
+        } else { expect(false, "a right click on a file opens a menu") }
+        if let (_, words) = await rightClick(on: "h2", first: "getSelection().selectAllChildren(document.querySelector('h2'))") {
+            expect(names(words).contains("Search DuckDuckGo for “Part 0”"), "selected words can be searched for")
+        } else { expect(false, "a right click on words opens a menu") }
+
+        // Bookmarks and history
+        window.bookmarkPage(nil)
+        expect(window.isBookmarked && core.bookmarks().map(\.title) == ["Article"], "the star adds a bookmark")
+        expect(window.bookmarkItems.contains { $0.title == "Article" }, "which is in the menu")
+        await picture(window, "10-toolbar")
+        let hidden = session.newWindow(isPrivate: true)
+        hidden.go(to: site.appending(path: "article"))
+        expect(hidden.isBookmarked && hidden.historyItems.isEmpty, "a private window knows bookmarks but no history")
+        hidden.window.close()
+        _ = await js(tab, "document.cookie = 'a=1; max-age=9999'; localStorage.b = 2")
+        await window.profile.delete(since: .now.addingTimeInterval(-3600), history: true, sites: true, files: true)
+        expect(core.recentPages(text: "", limit: 5).isEmpty && !core.bookmarks().isEmpty, "deleting the history leaves bookmarks")
+        await until("cookies are gone") { await js(tab, "return document.cookie") as? String == "" }
+
+        // Other windows
+        let app = AppDelegate.shared!
+        app.useForChecks(session)
+        for (name, url) in [("Kestrel", "https://a.example/"), ("Red kite", "https://b.example/"), ("Harrier", "https://c.example/")] { core.recordVisit(url: url, title: name) }
+        app.showSettings(nil)
+        app.showHistory(nil)
+        app.showBookmarks(nil)
+        expect(["Settings", "History", "Bookmarks"].allSatisfy { app.panels.window($0)?.isVisible == true }, "settings, history and bookmarks open")
+        for (n, name) in ["Settings", "History", "Bookmarks"].enumerated() { await picture(app.panels.window(name)!, "\(11 + n)-\(name.lowercased())") }
+        for name in ["Settings", "History", "Bookmarks"] { app.panels.close(name) }
+        expect(app.panels.window("Settings") == nil, "and are gone when closed")
+        UserDefaults.standard.register(defaults: ["showsStar": false, "showsExtensions": false, "showsProfile": false, "showsWholeAddress": true])
+        session.followSettings()
+        await picture(window, "14-fewer-buttons")
+        expect(window.omnibox.field.stringValue.hasSuffix("/article"), "the whole address can be shown")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
+    private func picture(_ window: NSWindow, _ name: String) async {
         guard let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] else { return }
         try? await Task.sleep(for: .milliseconds(400))
         guard let content = try? await SCShareableContent.currentProcess,
-              let target = content.windows.first(where: { $0.windowID == CGWindowID(window.window.windowNumber) }) else { return }
+              let target = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else { return }
         let c = SCStreamConfiguration()
-        (c.width, c.height) = (Int(window.window.frame.width * 2), Int(window.window.frame.height * 2))
+        (c.width, c.height) = (Int(window.frame.width * 2), Int(window.frame.height * 2))
         (c.showsCursor, c.ignoreShadowsSingleWindow) = (false, true)
         guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: target), configuration: c),
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }

@@ -1,0 +1,39 @@
+import AppKit
+
+/// What the user can choose. Kept by macOS under these names; the settings window writes them (SettingsWindow.swift).
+enum Settings {
+    enum Look: String, CaseIterable { case system, light, dark }
+
+    /// Called once, before anything reads them.
+    static func start() {
+        UserDefaults.standard.register(defaults: [
+            "restoresTabs": true, "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
+            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "look": Look.system.rawValue,
+        ])
+        dress()
+    }
+    static func dress() {
+        NSApp.appearance = switch Look(rawValue: UserDefaults.standard.string(forKey: "look") ?? "") {
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        default: nil
+        }
+    }
+
+    static var restoresTabs: Bool { flag("restoresTabs") }
+    static var updatesAutomatically: Bool {
+        get { flag("updatesAutomatically") }
+        set { UserDefaults.standard.set(newValue, forKey: "updatesAutomatically") }
+    }
+    static var suggestsSearches: Bool { flag("suggestsSearches") }
+    static var suggestsHistory: Bool { flag("suggestsHistory") }
+    static var showsWholeAddress: Bool { flag("showsWholeAddress") }
+    static var showsStar: Bool { flag("showsStar") }
+    static var showsExtensions: Bool { flag("showsExtensions") }
+    static var showsProfile: Bool { flag("showsProfile") }
+    static var downloads: URL {
+        UserDefaults.standard.string(forKey: "downloads").map { URL(filePath: $0, directoryHint: .isDirectory) }
+            ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    }
+    private static func flag(_ name: String) -> Bool { UserDefaults.standard.bool(forKey: name) }
+}
