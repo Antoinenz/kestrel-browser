@@ -16,9 +16,18 @@ actor PageKey {
         return key
     }
 
+    private func query(_ account: String) -> [CFString: Any] {
+        [kSecClass: kSecClassGenericPassword, kSecAttrAccount: account, kSecAttrService: (Bundle.main.bundleIdentifier ?? "browser") + ".page-keys"]
+    }
+
+    /// For a profile that is deleted.
+    func forget() {
+        key = nil
+        if let account { SecItemDelete(query(account) as CFDictionary) }
+    }
+
     private func kept(_ account: String) -> Data? {
-        let query: [CFString: Any] = [kSecClass: kSecClassGenericPassword, kSecAttrAccount: account,
-                                      kSecAttrService: (Bundle.main.bundleIdentifier ?? "browser") + ".page-keys"]
+        let query = query(account)
         var found: CFTypeRef?
         switch SecItemCopyMatching(query.merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) {
         case errSecSuccess: return found as? Data

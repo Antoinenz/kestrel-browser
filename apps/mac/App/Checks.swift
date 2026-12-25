@@ -1,6 +1,7 @@
 #if DEBUG
 import AppKit
 import BrowserCore
+import CryptoKit
 import Network
 import ScreenCaptureKit
 import WebKit
@@ -16,10 +17,21 @@ final class Checks {
     static func start(_ name: String) {
         setvbuf(stdout, nil, _IOLBF, 0)
         Task {
+            if name == "--check-key" { return await checkKey() }
             let checks = await Checks()
             await checks.run()
             exit(checks.failures == 0 ? 0 : 1)
         }
+    }
+
+    /// Run it, change something, build and run it again: the key must be the same, and macOS must not ask for a password.
+    /// `--check-key forget` removes it.
+    private static func checkKey() async {
+        if CommandLine.arguments.contains("forget") { await PageKey(profile: "check").forget() } else {
+            let key = await PageKey(profile: "check").value
+            print(key.map { "key \($0.hashValueForCheck)" } ?? "no key at all")
+        }
+        exit(0)
     }
 
     private init() async {
@@ -137,6 +149,14 @@ final class Checks {
         _ = await js(first, "document.querySelector('#file').click()")
         await until("a second one gets another name") { session.downloads.items.first?.file?.lastPathComponent == "notes 2.txt" }
 
+        // Typing an address
+        window.openLocation(nil)
+        for letter in "art" { (window.omnibox.field.currentEditor() as? NSTextView)?.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
+        expect(!window.omnibox.list.isHidden, "typing shows suggestions")
+        await picture(window, "8-suggestions")
+        window.window.makeFirstResponder(first.webView)
+        expect(window.omnibox.list.isHidden && window.omnibox.field.stringValue == "127.0.0.1", "which go away with the focus")
+
         // Private
         var hidden = session.newWindow(isPrivate: true)
         hidden.go(to: site.appending(path: "article"))
@@ -162,7 +182,7 @@ final class Checks {
         expect(session.windows.count == 1 && again.tabs.map(\.title) == titles, "without the private one, with the same tabs")
         expect(again.tabs[0].isPinned && again.selected?.title == "Article", "the same one pinned, the same one selected")
         await until("its page wakes") { again.selected?.isReady == true }
-        await until("at the same place") { abs(await number(again.selected, "return Math.round(scrollY)") - place) < 3 }
+        await until("at the place it had (\(place))") { abs(await number(again.selected, "return Math.round(scrollY)") - place) < 3 }
         expect(again.selected?.zoom == 1.1, "with the same zoom")
         expect(again.tabs[2].isAsleep, "the others sleep")
         await picture(again, "6-restored")
@@ -181,6 +201,11 @@ final class Checks {
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
         try? png.write(to: URL(filePath: to).appending(path: name + ".png"))
     }
+}
+
+private extension Data {
+    /// Tells two keys apart without printing them.
+    var hashValueForCheck: String { SHA256.hash(data: self).prefix(4).map { String($0, radix: 16) }.joined() }
 }
 
 /// Pages served from inside the app, so results do not depend on the internet.
