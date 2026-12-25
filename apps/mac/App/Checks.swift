@@ -86,7 +86,18 @@ final class Checks {
         await picture(window, "3-sleeping-tab")
         window.select(first)
         await until("it wakes") { first.isReady }
-        expect(await number(first, "return Math.round(scrollY)") == 3000, "at the same place")
+        let woke = await number(first, "return Math.round(scrollY)")
+        expect(woke == 3000, "at the same place (\(woke) of 3000)")
+
+        // Waking out of sight, as when the app starts behind other windows
+        window.select(second)
+        await until("the first tab can sleep again") { first.picture != nil && first.webView?.superview == nil }
+        await window.sleep([first])
+        window.window.orderOut(nil)
+        window.select(first)
+        try? await Task.sleep(for: .seconds(9))
+        window.window.orderBack(nil)
+        await until("a page that woke out of sight is at its place") { await number(first, "return Math.round(scrollY)") == 3000 }
 
         // Closing and opening again
         let bottom = await number(first, "return scrollY")

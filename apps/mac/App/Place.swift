@@ -46,19 +46,23 @@ struct Place: Codable {
 
     """
     /// Many sites load their content late, or scroll to the top themselves once they start. So the old place is
-    /// kept until three seconds after loading, or until the reader does something.
+    /// kept until three seconds after loading, or until the reader does something. Only time in which the page is
+    /// drawn counts, because a page can also wake behind other windows.
     nonisolated static let hold = tools + """
-    let done = false, end = Infinity, player;
+    let done = false, seen = 0, end = 15000, last = performance.now(), player;
     const rewind = () => {
       player = [...document.querySelectorAll('video,audio')].find(m => m.readyState >= 1 && m.duration > media);
       if (player) player.currentTime = media;
     };
     for (const e of ['wheel', 'pointerdown', 'keydown', 'touchstart']) addEventListener(e, () => done = true, { capture: true, once: true, passive: true });
-    while (!done && performance.now() < Math.min(end, 15000)) {
-      if (document.readyState === 'complete' && end === Infinity) end = performance.now() + 3000;
+    while (!done && seen < end) {
+      if (document.readyState === 'complete' && end === 15000) end = Math.min(14999, seen + 3000);
       if (document.readyState !== 'loading' && !there()) go();
       if (media && !player) rewind();
       await frame();
+      const now = performance.now();
+      seen += Math.min(now - last, 100);
+      last = now;
     }
     """
     /// Done when the page has painted at the old place, or a second after it has loaded without getting there.

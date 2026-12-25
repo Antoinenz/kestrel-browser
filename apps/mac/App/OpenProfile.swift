@@ -84,6 +84,10 @@ final class OpenProfile {
         c.userContentController.addUserScript(WKUserScript(source: Place.watch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         c.userContentController.add(PageWatcher(), contentWorld: .defaultClient, name: "touched")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c)
+        #if DEBUG
+        // The window of the checks lies behind others, where WebKit would not draw its pages.
+        if Session.isCheck { view.setValue(false, forKey: "windowOcclusionDetectionEnabled") }
+        #endif
         view.isInspectable = true
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
