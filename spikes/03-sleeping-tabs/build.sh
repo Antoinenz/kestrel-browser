@@ -16,7 +16,7 @@ mkdir -p "$app/Contents/MacOS" "$gen"
 cp "$gen"/*.modulemap "$gen/module.modulemap"
 cp Info.plist "$app/Contents/Info.plist"
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos15.4 \
-  -I "$gen" "$root/target/release/libbrowser_ffi.a" \
+  -I "$gen" "$root/target/release/libbrowser_ffi.a" -lsqlite3 \
   Sources/*.swift "$gen"/*.swift -o "$app/Contents/MacOS/Spike3"
 strip -x "$app/Contents/MacOS/Spike3"
 codesign --force --sign - "$app"
