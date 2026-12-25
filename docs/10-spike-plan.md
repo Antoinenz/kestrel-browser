@@ -62,7 +62,7 @@ Compare `didCommit` + delay, `didFinish`, a `requestAnimationFrame` probe, and t
 | --- | --- |
 | Spike 1 passes; 2-3 pass | Proceed to Phase 1 ([12](12-implementation-plan.md)) with a from-scratch build |
 | Spike 1 fails for Proton Pass | Use Apple Passwords/other fallback, or pause until the API matures |
-| Spike 1 fails for uBOL | Build the `WKContentRuleList` fallback (after the licence decision) |
+| Spike 1 fails for uBOL | Build the `WKContentRuleList` fallback |
 | Spike 3 shows unavoidable blank frames | Revisit approach (more live tabs, longer idle thresholds); may still be worthwhile on policy alone |
 | Everything works but feels janky | Invest in AppKit polish before adding features |
 

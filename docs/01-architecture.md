@@ -2,7 +2,12 @@
 
 ## Stack
 
-- **Language:** Swift.
+- **Languages:** a **Rust core** for everything that is not tied to the platform, and a thin **Swift** layer for macOS.
+  - Rust: tab states and sleep rules, omnibox ranking, search engines and suggestions, history, bookmarks, sessions, settings.
+  - Swift: windows, tab strip, text input, web views, snapshots, data stores, extensions.
+  - Bridge: UniFFI, kept small. The core must build and pass its tests on Linux, with no Apple types in it.
+  - Rust is chosen for reuse on other platforms, not for page speed: WebKit does the loading and rendering whichever language calls it.
+  - Not all Rust: `objc2-web-kit` does cover `WKWebExtension`, but its last release was October 2025, and DuckDuckGo's Swift extension host could not be reused.
 - **UI framework:** **AppKit** for the window, tab strip, omnibox, and all focus-critical UI. SwiftUI is acceptable for settings and non-latency-critical panels, hosted via `NSHostingView`.
   - Why not SwiftUI for the shell: precise control over first-responder/focus, zero-animation guarantees, drag/reorder/tear-off behaviour, and layout determinism are all easier in AppKit. SwiftUI text/baseline quirks are also exactly the class of bug seen in Orion.
 - **Engine:** `WKWebView` (WebKit). Same engine and out-of-process model as Safari.
@@ -11,6 +16,15 @@
 ## Why this should keep Safari's efficiency
 
 Most of Safari's RAM/battery advantage comes from WebKit itself (multi-process model, memory compression, hardware media decode) rather than from Safari's UI. `WKWebView` uses the same engine. What Safari-the-app adds (some tab suspension heuristics, some system integrations) is partly replaceable by our own policy (doc 03). Some Safari-only integrations may be unavailable to third-party apps (see 07).
+
+## Other platforms later
+
+The engine does not carry over, so each platform gets its own thin layer over the same core.
+
+| Platform | Engine | Known gap |
+| --- | --- | --- |
+| Windows | WebView2 (Chromium), so WebKit's efficiency is lost there | Loads extensions, but [without their buttons or popups](https://learn.microsoft.com/en-us/dotnet/api/microsoft.web.webview2.core.corewebview2profile.addbrowserextensionasync) |
+| Linux | WebKitGTK | Extension support is [an initial API](https://webkitgtk.org/2026/03/18/webkitgtk-2.52-highlights.html) as of 2.52 |
 
 ## Component map
 
@@ -84,6 +98,6 @@ Each of these is solved but must be wired by hand through `WKUIDelegate`, `WKNav
 
 ## Tooling
 
-- Xcode project plus local Swift packages (layout in [12](12-implementation-plan.md)), with private SPI isolated in one flagged package.
-- Unit tests for model/policy code (SleepScheduler, tab state machine, omnibox ranking) that do not need a web view.
+- Cargo workspace for the core, Xcode project plus local Swift packages for the Mac app (layout in [12](12-implementation-plan.md)), with private SPI isolated in one flagged package.
+- Rust unit tests for model/policy code (SleepScheduler, tab state machine, omnibox ranking). They need no web view and no Mac.
 - UI glitch prevention: test at 1x and 2x scale, light/dark, and with larger text settings; screenshot-diff the tab strip and omnibox.

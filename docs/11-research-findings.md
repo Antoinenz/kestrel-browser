@@ -90,7 +90,7 @@ Resolved answers to the "verify" items in docs 00-10. Source: [`reports/Kestrel 
 | Actions: block, block-cookies, css-display-none, ignore-previous/following-rules, make-https, notify; redirect/modify-headers in parser but public acceptance unverified | Confirmed / Unknown | same |
 | Scriptlets, procedural cosmetics, response filtering are impossible with native lists | Likely | report |
 | Compile results cached by `WKContentRuleListStore`; compile cost not benchmarked | Unknown | Spike 1 |
-| AdGuard SafariConverterLib is GPL-3.0; linking binds Kestrel to GPL-3.0. Permissive options: TrackerRadarKit (Apache-2.0 code, CC BY-NC-SA data), Brave adblock-rust (MPL-2.0) | Confirmed | [SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib), [adblock-rust](https://github.com/brave/adblock-rust) |
+| AdGuard SafariConverterLib is GPL-3.0, the same licence as Kestrel. Permissive options: TrackerRadarKit (Apache-2.0 code, CC BY-NC-SA data), Brave adblock-rust (MPL-2.0) | Confirmed | [SafariConverterLib](https://github.com/AdguardTeam/SafariConverterLib), [adblock-rust](https://github.com/brave/adblock-rust) |
 
 ## 5. Prior art, licensing, distribution
 

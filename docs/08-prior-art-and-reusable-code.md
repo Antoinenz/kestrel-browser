@@ -1,6 +1,6 @@
 # 08 - Prior art and reusable code
 
-> **Licensing caution.** Licences below were checked in the research (see [11](11-research-findings.md)), but re-read each repo's LICENSE before copying. GPL code cannot be mixed into a permissive or closed project. Ideas can be reimplemented freely. Licence choice for Kestrel itself is an open decision (doc 12). Not legal advice.
+> **Licensing caution.** Licences below were checked in the research (see [11](11-research-findings.md)), but re-read each repo's LICENSE before copying. Kestrel is GPL-3.0, so GPL-3.0, Apache-2.0, MPL-2.0, MIT and BSD code can all be included if their notices are kept. Ideas can be reimplemented freely. Not legal advice.
 
 ## Most relevant
 
@@ -10,8 +10,8 @@
 | **Orion (Kagi)** | WebKit, macOS | Closed | Closest existing product | Study behaviour, not code. Cautionary tale on UI polish |
 | **Safari / WebKit** | WebKit | BSD/LGPL mix | Reference for `WKWebView` and `WKWebExtension` semantics | Read the sources (this research was read from `main`) |
 | **Chromium / Helium** | Blink | BSD-3 (Chromium); Helium GPL-3.0 | UX benchmark: tab strip, omnibox, shortcuts | Port ideas, not code |
-| **Ora** | WebKit, SwiftUI | **GPL-3.0** | Native macOS WebKit browser | Read-only reference unless Kestrel is GPL-3.0 |
-| **MacPin** | WebKit | **GPL-3.0** | Site-specific browser container | Read-only reference |
+| **Ora** | WebKit, SwiftUI | **GPL-3.0** | Native macOS WebKit browser | Code can be borrowed: same licence as Kestrel |
+| **MacPin** | WebKit | **GPL-3.0** | Site-specific browser container | Code can be borrowed: same licence as Kestrel |
 | **Firefox iOS / Brave iOS** | WKWebView | **MPL-2.0** | `TabSessionStore` (interaction state persistence), content-blocking design | File-level copyleft: keep MPL files in a separate directory with headers |
 | **Ladybird** | Own engine | BSD-2 | Omnibox notes only. **Removed its AppKit UI on 2026-09-29** (now Qt); old `UI/AppKit` survives only in git history and drives its own engine | Ideas only |
 | **Min** | Electron | Apache-2.0 (not re-verified) | Omnibox/UX ideas | Ideas only |
@@ -23,12 +23,12 @@
 | --- | --- | --- |
 | Omnibox ranking (history frecency, URL vs. search detection) | Chromium omnibox, Firefox "frecency", Min | Reimplement the scoring ideas; start simple (prefix match + recency/frequency) |
 | URL vs. search-query detection | Chromium `url_fixer`, Firefox URI fixup | Reimplement behaviour with `URLComponents` and a public-suffix check |
-| Public suffix list (for domain display, cookie scoping) | swift-psl (MIT); publicsuffix.org data (MPL) | Use the package |
-| Search suggestions | Search engine suggest endpoints (Google, DuckDuckGo, Kagi etc.) | Simple HTTP; check each provider's terms; make opt-in for privacy |
-| Content-blocker rule conversion (fallback only; uBOL is primary) | AdGuard SafariConverterLib is **GPL-3.0**: keep out of the binary until the licence is decided. Permissive: Brave adblock-rust (MPL-2.0), TrackerRadarKit (Apache-2.0 code; data CC BY-NC-SA) | Not needed unless uBOL fails |
+| Public suffix list (for domain display, cookie scoping) | publicsuffix.org data (MPL) through a Rust crate | In the core; check the crate's licence when adding it |
+| Search suggestions | Search engine suggest endpoints (Google, DuckDuckGo, Kagi etc.) | Simple HTTP; check each provider's terms. DuckDuckGo's `duckduckgo.com/ac/?q=...&type=list` answered in about 0.3 s from Auckland on 2026-12-25 and also completes `!bangs`, so local results must not wait for it. On in normal windows, off in private ones, with a setting |
+| Content-blocker rule conversion (fallback only; uBOL is primary) | AdGuard SafariConverterLib is **GPL-3.0**, compatible with Kestrel. Also: Brave adblock-rust (MPL-2.0), TrackerRadarKit (Apache-2.0 code; data CC BY-NC-SA) | Not needed unless uBOL fails |
 | Favicon fetching | Standard `<link rel=icon>` / `/favicon.ico` logic | Implement via JS evaluation or scheme handler |
 | Tab strip drag/reorder/tear-off | No maintained, suitably licensed AppKit Chrome-style tab library was found; DuckDuckGo's 3k-line `TabBarViewController` is too coupled to copy; NSWindow tabbing is not a fit | Re-implement with an `NSCollectionView` strip |
-| SQLite layer | GRDB.swift (MIT) | Good fit for history/bookmarks |
+| SQLite layer | rusqlite (MIT) | In the Rust core, so history and bookmarks are portable |
 | Sparkle (auto-update) | sparkle-project/Sparkle (MIT-style; ship its full multi-notice LICENSE) | Use **>= 2.6.2** (earlier versions had a signature-check bypass) |
 
 ## What *not* to expect to borrow
@@ -40,5 +40,5 @@
 
 1. Pick the one or two highest-effort components (tab strip, omnibox).
 2. For each, find 2-3 candidate implementations; check licence first.
-3. Prefer small, permissively-licensed libraries (MIT/BSD/Apache) that can be vendored as Swift packages.
+3. Prefer small, permissively-licensed libraries (MIT/BSD/Apache) that can be used as Rust crates or vendored as Swift packages.
 4. Record every borrowed piece with source URL, commit, and licence in a `THIRD_PARTY.md` when code exists.

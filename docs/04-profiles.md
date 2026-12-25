@@ -34,7 +34,7 @@ Tab     { id, profileID, url, title, ... }
 Window  { id, profileID, tabIDs }   // a window belongs to one profile in v1
 ```
 
-Keep bookmarks/history in a local database (SQLite via GRDB or SQLite.swift; evaluate) keyed by profile.
+Keep bookmarks/history in a local database (SQLite through the Rust core) keyed by profile.
 
 ## Tab groups (optional, post-v1)
 

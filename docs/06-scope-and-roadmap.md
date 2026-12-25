@@ -1,6 +1,6 @@
 # 06 - Scope and roadmap
 
-Time figures are rough estimates for a solo developer comfortable with Swift/AppKit; they are not measured.
+Time figures are rough estimates for a solo developer comfortable with Rust and Swift/AppKit; they are not measured.
 
 ## Milestone 0 - Spike (a weekend or two)
 
@@ -14,7 +14,7 @@ Must have:
 - Tab switching with snapshot overlay and hover pre-wake (doc 03)
 - Memory-pressure sleep policy (doc 03)
 - Back/forward/reload/stop, URL entry with search-engine fallback
-- Omnibox suggestions: history + search suggestions (configurable engine)
+- Omnibox suggestions: history first, then DuckDuckGo suggestions and `!bangs` (default engine, configurable)
 - Profiles with isolated data stores and a switcher (doc 04)
 - Tab tear-off into new windows and tab move between windows (the split-view substitute)
 - Downloads, find in page, printing, fullscreen, PiP
@@ -33,6 +33,7 @@ Must have:
 
 ## Milestone 3 - Differentiators
 
+- Vertical tabs as an alternative to the horizontal strip
 - Tab groups (optional; doc 04), sleep as a unit
 - Tunable sleep policy UI and a "memory/battery" panel
 - Customisable shortcuts
@@ -49,7 +50,8 @@ Must have:
 | Web Push | Does not work in WKWebView apps (Apple DTS). Optional bridge: Notification API to `UNUserNotificationCenter` for open tabs only | Apple adds support |
 | Apple Pay on the web | Reported unsupported in macOS WKWebView (open WebKit bug 282078) | Bug is fixed |
 | Own DevTools | Safari Web Inspector works via `isInspectable` | n/a |
-| Mobile apps | macOS only | n/a |
+| Windows and Linux | Each needs its own engine layer (doc 01); the Rust core is kept portable for it | The Mac version is a solid daily driver |
+| Mobile apps | Desktop only | n/a |
 
 ## Rough sizing of the "annoying browser things"
 

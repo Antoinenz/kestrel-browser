@@ -25,13 +25,11 @@ Ranked roughly by how badly they could derail the project. Re-ranked after the r
 ## Low
 
 10. **Site compatibility.** Inherits WebKit's behaviour; user-agent override helps a little.
-11. **Licensing.** Proton Pass/uBOL are GPL-3.0 (fine as separate data for personal use; bundling is a counsel question). SafariConverterLib is GPL-3.0. See doc 08 and 12.
+11. **Licensing.** Proton Pass/uBOL are GPL-3.0 (fine as separate data for personal use; bundling is a counsel question). SafariConverterLib is GPL-3.0, compatible with Kestrel's own GPL-3.0. See doc 08 and 12.
 12. **Process-model changes.** `WKProcessPool` is deprecated. WebKit's process limit (400) is not the real constraint; memory is.
 13. **Trademark** on the name is unchecked (doc 09).
 
 ## Open questions (owner decisions are in doc 12)
 
-- Licence: GPL-3.0 or MIT (undecided; doc 12, section 12).
-- Resolved by the owner: Orion "projects" was not a feature, new tab defaults to `Cmd+T` as a setting, personal use first with public release possible (unsigned or self-compiled), and a free Apple Developer account (doc 12, section 14).
-- Vertical or horizontal tab strip? (Chromium-style implies horizontal; confirm.)
+- Resolved by the owner: GPL-3.0; a horizontal tab strip first, vertical later; Orion "projects" was not a feature, new tab defaults to `Cmd+T` as a setting, personal use first with public release possible (unsigned or self-compiled), and a free Apple Developer account (doc 12, section 14).
 - Questions only a Mac can answer: [doc 11, section 7](11-research-findings.md#7-questions-only-a-mac-can-answer).

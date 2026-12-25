@@ -35,7 +35,7 @@ Fallbacks if it does not work: web vault in a pinned tab (poor); Apple Passwords
 
 **uBlock Origin Lite is the primary blocker.** It is GPL-3.0, entirely declarative (DNR), and has had an official Safari build since August 2025. Its Safari manifest asks only for supported permissions. Kestrel's permission delegate must grant host access for "Complete" mode. Its Safari manifest may require a macOS floor above 15.4 (to be tested). Do not run Kestrel's own rule lists alongside it unless double-blocking is acceptable.
 
-**Fallback only if uBOL fails Spike 1: `WKContentRuleList`.** WebKit `main` caps a list at 150,000 rules (historically 50,000; shipping limit unconfirmed), so use multiple lists. No scriptlets, procedural cosmetics or response filtering. The main converter, AdGuard SafariConverterLib, is GPL-3.0 (linking binds Kestrel to GPL-3.0), so it stays out of the binary until the licence is decided. Permissive alternatives: Brave adblock-rust (MPL-2.0), TrackerRadarKit code (Apache-2.0; its data is CC BY-NC-SA).
+**Fallback only if uBOL fails Spike 1: `WKContentRuleList`.** WebKit `main` caps a list at 150,000 rules (historically 50,000; shipping limit unconfirmed), so use multiple lists. No scriptlets, procedural cosmetics or response filtering. The main converter, AdGuard SafariConverterLib, is GPL-3.0, which is fine now that Kestrel is GPL-3.0 too. Alternatives: Brave adblock-rust (MPL-2.0), TrackerRadarKit code (Apache-2.0; its data is CC BY-NC-SA).
 
 ## Extension architecture notes
 

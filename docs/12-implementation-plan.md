@@ -4,7 +4,7 @@ Actionable plan derived from [11-research-findings.md](11-research-findings.md).
 
 ## 1. Decision: build from scratch vs fork DuckDuckGo
 
-**Recommendation: build Kestrel from scratch (AppKit + WKWebView), and vendor/port DuckDuckGo's Apache-2.0 WebExtensions host code. Do not fork the browser.**
+**Decision: build Kestrel from scratch (a Rust core under an AppKit + WKWebView app), and vendor/port DuckDuckGo's Apache-2.0 WebExtensions host code. Do not fork the browser.**
 
 | Option | For | Against |
 |---|---|---|
@@ -21,26 +21,37 @@ Rules:
 
 - **Minimum macOS 15.4** (WKWebExtension). macOS 14 is the floor for profiles but is not a target.
 - uBOL's Safari manifest may require a higher floor. Test in Spike 1; if so, document and either raise the floor or pin an older uBOL build.
-- Swift, AppKit shell, SwiftUI only for settings. Xcode current release; Swift 6 language mode if the vendored code allows, otherwise Swift 5 per package.
+- Rust core, Swift and AppKit shell, SwiftUI only for settings (reasons in [01](01-architecture.md)). Xcode current release; Swift 6 language mode if the vendored code allows, otherwise Swift 5 per package.
 - Test at 1x/2x, light/dark, large text.
 
-## 3. Xcode project and package layout
+## 3. Workspace and package layout
 
-One Xcode app target (`Kestrel`) plus local Swift packages under `Packages/`. Packages have no dependency on AppKit views unless stated, so model/policy code is unit-testable without a web view.
+A Cargo workspace for the portable core, and one Xcode app target for the Mac with a few local Swift packages. Start with modules inside one core crate and split it only when there is a reason.
 
 ```
-Kestrel.xcodeproj
-Kestrel/                     App target: AppDelegate, menus, window controllers, tab strip, omnibox UI, wiring
-Packages/
-  KestrelCore/               Models: Profile, Window, Tab record, ids; settings; feature flags
-  TabLifecycle/              Tab state machine, SleepScheduler, SnapshotStore, protection rules (no WKWebView in tests)
-  Omnibox/                   URL-vs-search detection, suggestion providers and scoring (study DDG URLPredictor/Suggestions)
-  Profiles/                  ProfileManager, WKWebsiteDataStore(forIdentifier:) creation/teardown, UUID persistence
-  ExtensionHost/             WKWebExtensionController wiring, delegates, native messaging, popup hosting (ported from DDG)
-  ContentBlocking/           uBOL integration policy; WKContentRuleList fallback (disabled by default)
-  Persistence/               GRDB schema and migrations: history, bookmarks, sessions, per-profile data
-  WebKitSPI/                 ISOLATED: all private/SPI usage behind compile-time flags (see below)
+Cargo.toml                   Rust workspace
+crates/
+  kestrel-core/              No Apple types; tested on Linux as well as the Mac
+    model                    Profile, Window, Tab records, ids; settings; feature flags
+    tabs                     Tab state machine, SleepScheduler, protection rules
+    omnibox                  URL-vs-search detection, history ranking, suggestion merging
+    search                   Engines (DuckDuckGo by default), suggestions, bangs
+    store                    SQLite schema and migrations: history, bookmarks, sessions, per-profile data
+  kestrel-ffi/               UniFFI bindings; the only crate the Mac app links
+apps/mac/
+  project.yml                XcodeGen; the .xcodeproj is generated, not committed
+  Kestrel/                   App target: AppDelegate, menus, window controllers, tab strip, omnibox UI, web views, SnapshotStore, data stores
+  Packages/
+    ExtensionHost/           WKWebExtensionController wiring, delegates, native messaging, popup hosting (ported from DDG)
+    ContentBlocking/         uBOL integration policy; WKContentRuleList fallback (disabled by default)
+    WebKitSPI/               ISOLATED: all private/SPI usage behind compile-time flags (see below)
+spikes/                      Throwaway test code, one folder per spike
 ```
+
+Bridge rules:
+- The core decides, the shell does: for example, the core returns "sleep tab X", and Swift snapshots it and releases the web view.
+- Calls are coarse and carry plain data. Nothing crosses the bridge per frame.
+- Database and network work never runs on the main thread. A keystroke gets its local suggestions within the same frame.
 
 **WebKitSPI package rules**
 - The only place allowed to use private API (rendering-progress events, `_doAfterNextPresentationUpdate:`, private match-pattern init, `_restoreSessionState`).
@@ -48,7 +59,7 @@ Packages/
 - Exposed to other packages through protocols (`PaintSignalProvider`, etc.) so removing SPI is deleting one package.
 - Required for a Mac App Store build to be possible at all; also contains the DDG private-initializer usage.
 
-Dependencies: GRDB (MIT), Sparkle >= 2.6.2 (MIT-style; ship full LICENSE), swift-psl (MIT). **Not** SafariConverterLib (GPL-3.0) until the licence is decided.
+Dependencies: rusqlite (MIT), UniFFI (MPL-2.0) and a public-suffix crate in the core (check its licence when adding it); Sparkle >= 2.6.2 (MIT-style; ship full LICENSE) in the app if a paid membership is added.
 
 ## 4. Tab model and lifecycle
 
@@ -68,7 +79,7 @@ Any live state --webViewWebContentProcessDidTerminate--> Sleeping (background) |
 - **Background**: owns a detached web view, not visible; WebKit may throttle/suspend it.
 - **Sleeping**: data-only record (like DuckDuckGo's `UnloadedTab`): URL, title, favicon, `interactionState` blob, snapshot id, profile id, last-active time. No web view.
 - **Warm**: web view created and navigating/restored off-screen after pre-wake, not yet shown; promoted to Live on select, dropped (back to Sleeping, cancellable) if the user moves on.
-- Persist the record to GRDB (Section 9). Tabs are owned by a window-independent model so tear-off keeps the live web view.
+- Persist the record through the core's store (Section 9). Tabs are owned by a window-independent model so tear-off keeps the live web view.
 
 ### Sleep pipeline
 
@@ -116,7 +127,7 @@ Package `ExtensionHost`, ported from DuckDuckGo's `SharedPackages/WebExtensions`
 ## 7. Profiles
 
 - `WKWebsiteDataStore(forIdentifier: UUID)` per profile; `nonPersistent()` for private windows.
-- **Persist the UUIDs ourselves** (`Profile.dataStoreID` in GRDB). Do not rely on `fetchAllDataStoreIdentifiers` as the source of truth; use it to reconcile orphans.
+- **Persist the UUIDs ourselves** (`Profile.dataStoreID` in the core's store). Do not rely on `fetchAllDataStoreIdentifiers` as the source of truth; use it to reconcile orphans.
 - **Teardown**: close tabs, release **all** web views using the store (including spares and warm views), then `remove(forIdentifier:)`. Delete profile rows and snapshots after success.
 - Set `proxyConfigurations` before creating any view; changing it on an in-use store does not affect open connections.
 - Verify per-type isolation (cookies, IndexedDB, service workers, HTTP cache) in Spike 5.
@@ -126,16 +137,17 @@ Package `ExtensionHost`, ported from DuckDuckGo's `SharedPackages/WebExtensions`
 
 **Omnibox** (`Omnibox` package)
 - `NSTextField`-based; study DuckDuckGo's URLPredictor and Suggestions scoring before writing ours; reimplement or vendor under Apache-2.0 after removing pixel/config imports.
-- Behaviours: URL vs search detection (public suffix via swift-psl), history frecency, search suggestions (opt-in, configurable engine), Tab-to-search, Shift+Delete to remove a suggestion, switch-to-tab.
+- Behaviours: URL vs search detection (public suffix list), history frecency, DuckDuckGo suggestions and `!bangs` (default engine, configurable; on in normal windows, off in private ones), Tab-to-search, Shift+Delete to remove a suggestion, switch-to-tab.
 
-**Tab strip** (rewrite, `NSCollectionView`-based)
+**Tab strip** (rewrite, `NSCollectionView`-based, horizontal first)
+- Vertical tabs come later as a second view over the same model, so order, selection, pinning and drag logic stay out of the horizontal view.
 - Chromium behaviours: **deferred tab resize on close** (tabs keep width until the mouse leaves the strip), drag reorder, tear-off to new window preserving the live web view, pinned tabs, middle-click close, tab hover pre-wake hook.
 - No AppKit Chrome-style tab library with a suitable licence was found; build in-house.
 - No hand-rolled text layout (Orion lesson); use system text controls.
 
 ## 9. Persistence
 
-GRDB (MIT). Tables: profiles, windows, tabs (session restore: URL, title, favicon id, `interactionState` blob path or BLOB, snapshot id, profile id, pinned, last active), history (per profile), bookmarks, settings. Snapshots on disk (JPEG/HEIC) keyed by tab UUID, small in-memory LRU. Migrations versioned from day one. Large blobs on disk, ids in the DB.
+SQLite through rusqlite, in the core. Tables: profiles, windows, tabs (session restore: URL, title, favicon id, `interactionState` blob path or BLOB, snapshot id, profile id, pinned, last active), history (per profile), bookmarks, settings. Snapshots on disk (JPEG/HEIC) keyed by tab UUID, small in-memory LRU. Migrations versioned from day one. Large blobs on disk, ids in the DB.
 
 ## 10. Keyboard shortcuts
 
@@ -178,20 +190,15 @@ Other points:
 - Default browser: http/https URL types + `NSWorkspace.setDefaultApplication` with a System Settings fallback.
 - **Passkey entitlement:** not obtainable on a free account, so deferred. Without it system passkeys (iCloud Keychain, security keys) fail with error 1004. Proton Pass handles its own passkeys, so this costs little for the stated needs.
 
-## 12. Licensing options (not legal advice)
+## 12. Licensing (not legal advice)
 
-Status: the owner will choose **GPL-3.0 or MIT**; undecided.
+**Kestrel is GPL-3.0** (owner decision, 2026-12-25), Copyright (C) 2026 Antoine Rossi.
 
-| Option | Implication |
-|---|---|
-| **MIT** | Compatible with vendored Apache-2.0 DuckDuckGo code (keep its notices), GRDB and Sparkle. Must never link GPL code (SafariConverterLib, Ora, MacPin). Others may make closed forks |
-| **GPL-3.0** | Allows linking SafariConverterLib, borrowing from GPL projects, and shipping GPL extensions alongside releases with source obligations met. Apache-2.0 and MIT code can be included. No closed forks, and incompatible with the Mac App Store (already ruled out) |
-
-- **Lean (an opinion, not a decision): GPL-3.0.** Its main costs (no MAS, no closed forks) are already acceptable here, and it keeps SafariConverterLib and extension bundling open. Pick MIT if maximum reuse matters more.
-- No deadline yet: decide before vendoring any code or making the first public release. Until then **keep AdGuard SafariConverterLib and all other GPL code out of the binary**, so either choice stays open.
+- Apache-2.0 (DuckDuckGo), MIT, BSD and MPL-2.0 code can be included with its notices kept. GPL-3.0 code (SafariConverterLib, Ora, MacPin) can be linked or borrowed.
+- Nobody can ship a closed fork. The Mac App Store stays ruled out.
 - Proton Pass and uBOL are GPL-3.0 but loaded as separate data; fine for personal use. Bundling them in a distributed build is a question for counsel (source obligations).
 - Names, logos and data are separate from code licences (DuckDuckGo marks, Duck Sans, TrackerRadar data CC BY-NC-SA).
-- Add `LICENSE` and `THIRD_PARTY.md` when code lands.
+- Record every borrowed piece in `THIRD_PARTY.md`, from the first one.
 
 ## 13. Phased milestones
 
@@ -220,12 +227,12 @@ Tasks, checklist form:
 - [ ] Record results in `docs/spike-results.md`; update docs 02, 03, 05, 07
 
 ### Phase 1 - Daily-driver shell (1-3 months)
-- [ ] Xcode project and local packages; CI build
+- [ ] Cargo workspace, UniFFI bridge, Xcode project and local packages; CI build (core also on Linux)
 - [ ] Tab state machine with unit tests (no web view)
 - [ ] Tab strip (deferred resize, drag, tear-off), omnibox with suggestions
 - [ ] Instant new tab; spare view per Spike 2 result
 - [ ] Snapshot/sleep/wake pipeline; termination handling; sleep policy
-- [ ] Profiles with switcher; GRDB persistence; session restore
+- [ ] Profiles with switcher; persistence in the core; session restore
 - [ ] Downloads, find, print, fullscreen/PiP, permission/auth/cert UI, default browser
 - [ ] Shortcut map verified against Chrome's list
 
@@ -243,6 +250,7 @@ Exit: both extensions work in daily use; no known visual glitches.
 ### Phase 3 - Differentiators
 - [ ] Hover pre-wake tuned by metrics; memory/battery panel
 - [ ] Customisable shortcuts and sleep policy UI
+- [ ] Vertical tabs
 - [ ] Optional: tab groups (post-v1; Orion "projects" was not a feature, see decision (a))
 - [ ] Optional: notification bridge (Notification API to `UNUserNotificationCenter`, open tabs only)
 
@@ -252,6 +260,9 @@ Exit: both extensions work in daily use; no known visual glitches.
 |---|---|---|
 | a | Orion "projects" | **Resolved:** meant "liked the project", i.e. Orion as a whole project/app, not a feature. No projects or workspaces feature is planned (tab groups stay an optional post-v1 idea) |
 | b | New tab shortcut | **Resolved:** a setting, default `Cmd+T` |
-| c | Licence | **Open:** GPL-3.0 or MIT (section 12) |
+| c | Licence | **Resolved:** GPL-3.0 (section 12) |
 | d | Personal or public | **Resolved:** personal first; keep public release possible even if that means unsigned binaries or self-compiling (section 11) |
 | e | Apple Developer account | **Resolved:** the author holds a free account. No Developer ID, notarisation or restricted entitlements until a paid membership is added |
+| f | Languages | Rust core with a thin Swift layer on the Mac, so other platforms stay possible later (section 3, [01](01-architecture.md)) |
+| g | Tab strip | **Resolved:** horizontal first, vertical later |
+| h | Search | **Resolved:** good DuckDuckGo support is a main goal; it is the default engine |
