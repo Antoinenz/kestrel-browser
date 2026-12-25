@@ -9,6 +9,7 @@ It loads the copies installed for Safari from `/Applications` and changes nothin
 open build/Spike1.app                                    # use it by hand
 build/Spike1.app/Contents/MacOS/Spike1 --check-ubol      # blocking test, add --off for the baseline
 build/Spike1.app/Contents/MacOS/Spike1 --check-proton    # start, page messaging, passkey script, popup
+build/Spike1.app/Contents/MacOS/Spike1 --check-popup     # do the popups stay open?
 build/Spike1.app/Contents/MacOS/Spike1 --check-visibility
 ```
 

@@ -187,17 +187,21 @@ func redacted(_ url: URL?) -> String {
         if let activeTab, let i = tabs.firstIndex(of: activeTab) { picker.selectItem(at: i) }
     }
 
+    /// Updates the buttons in place. An open popup is attached to its button, so replacing the button closes the popup,
+    /// and Proton Pass updates its button every time the popup opens.
     func refreshButtons() {
-        buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, context) in contexts.enumerated() {
-            let action = context.action(for: activeTab)
-            let badge = action?.badgeText ?? ""
-            let b = NSButton(title: badge, target: self, action: #selector(runAction(_:)))
-            b.tag = i
-            b.image = action?.icon(for: CGSize(width: 18, height: 18))
-            b.imagePosition = badge.isEmpty ? .imageOnly : .imageLeading
-            b.toolTip = context.webExtension.displayName
+        while buttons.arrangedSubviews.count < contexts.count {
+            let b = NSButton(title: "", target: self, action: #selector(runAction(_:)))
+            b.tag = buttons.arrangedSubviews.count
             buttons.addArrangedSubview(b)
+        }
+        for (context, view) in zip(contexts, buttons.arrangedSubviews) {
+            guard let b = view as? NSButton else { continue }
+            let action = context.action(for: activeTab)
+            b.title = action?.badgeText ?? ""
+            b.image = action?.icon(for: CGSize(width: 18, height: 18))
+            b.imagePosition = b.title.isEmpty ? .imageOnly : .imageLeading
+            b.toolTip = context.webExtension.displayName
         }
     }
 

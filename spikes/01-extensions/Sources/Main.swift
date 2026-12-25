@@ -29,6 +29,7 @@ import WebKit
         }
         Task {
             if args.contains("--check-visibility") { await checkVisibility(); exit(0) }
+            if args.contains("--check-popup") { await checkPopup(); exit(0) }
             if args.contains("--check-ubol") { await checkUBOL(); exit(0) }
             if args.contains("--check-proton") { await checkProton(); exit(0) }
             for known in [KnownExtension.ubol, .proton] where args.isEmpty || args.contains(known.name) {
@@ -54,6 +55,32 @@ import WebKit
             view.callAsyncJavaScript(js, arguments: [:], in: nil, in: .page) { answer = (try? $0.get()) as? String ?? "error" }
             while answer == nil, ms(since: t) < 75_000 { try? await Task.sleep(for: .milliseconds(20)) }
             log("\(name): \(answer ?? "no answer in 75 s")")
+        }
+    }
+
+    /// Clicks each extension button for real and watches whether its popup stays open for 6 s.
+    func checkPopup() async {
+        for known in [KnownExtension.ubol, .proton] {
+            do { _ = try await host.load(known) } catch { return log("\(known.name) failed: \(error)") }
+        }
+        let tab = host.browser.addTab()
+        await tab.load(URL(string: "https://example.com")!)
+        try? await Task.sleep(for: .seconds(3))
+        for context in host.browser.contexts {
+            let name = context.webExtension.displayName ?? "?"
+            (host.browser.button(for: context) as? NSButton)?.performClick(nil)
+            var opened: Date?, closedAfter: Int?
+            let t = Date()
+            while ms(since: t) < 8000, closedAfter == nil {
+                let shown = context.action(for: tab)?.popupPopover?.isShown ?? false
+                if shown, opened == nil { opened = Date(); log("\(name): popup open") }
+                if let opened, !shown { closedAfter = ms(since: opened) }
+                if let opened, ms(since: opened) > 6000 { break }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            log("\(name): \(opened == nil ? "never opened" : closedAfter.map { "closed by itself after \($0) ms" } ?? "stayed open")")
+            context.action(for: tab)?.closePopup()
+            try? await Task.sleep(for: .seconds(1))
         }
     }
 

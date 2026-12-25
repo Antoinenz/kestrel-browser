@@ -113,6 +113,7 @@ struct KnownExtension {
     // MARK: Toolbar button and popup
 
     func webExtensionController(_ c: WKWebExtensionController, didUpdate action: WKWebExtension.Action, forExtensionContext context: WKWebExtensionContext) {
+        log("\(context.webExtension.displayName ?? "?") updates its button")
         browser.refreshButtons()
     }
     func webExtensionController(_ c: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action,
