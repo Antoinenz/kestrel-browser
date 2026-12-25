@@ -1,0 +1,92 @@
+name: Release
+
+# A tag such as v0.1.0 builds and publishes. Started by hand, it builds everything and publishes nothing.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # The same Xcode as on the Mac this is developed on.
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # The build number is the number of commits.
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: |
+          v="$(sed -n 's/^MARKETING_VERSION = //p' apps/mac/Config/Version.xcconfig)"
+          [ "$GITHUB_REF_NAME" = "v$v" ] || { echo "the tag is $GITHUB_REF_NAME, Version.xcconfig says $v" >&2; exit 1; }
+      - uses: Swatinem/rust-cache@v2
+      - run: brew install --quiet xcodegen
+      - name: Signing certificate
+        # The app's own, the same for every release, so macOS keeps what the user allowed. An ad hoc signature
+        # makes every build a new app to macOS.
+        env:
+          CERT: ${{ secrets.BROWSER_MACOS_CERT }}
+          CERT_PASSWORD: ${{ secrets.BROWSER_MACOS_CERT_PASSWORD }}
+        run: |
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          security create-keychain -p ci "$kc"
+          security set-keychain-settings "$kc"
+          security unlock-keychain -p ci "$kc"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k ci "$kc" >/dev/null
+          rm "$RUNNER_TEMP/cert.p12"
+          # codesign only finds identities in keychains on the search list.
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          echo "SIGN_IDENTITY=com.antoinenz.browser self-signed" >> "$GITHUB_ENV"
+      - run: apps/mac/release.sh
+      - name: It starts and keeps running
+        run: |
+          cd apps/mac/build/release
+          for app in *.app; do name="${app%.app}"; done
+          "$app/Contents/MacOS/$name" & pid=$!
+          sleep 10
+          kill -0 "$pid"
+          kill "$pid"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: |
+            apps/mac/build/release/*.zip
+            apps/mac/build/release/update.json
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: app, path: out }
+      - name: Sign the update with the release key
+        env:
+          SIGNING_KEY: ${{ secrets.BROWSER_SIGNING_KEY }}
+        run: |
+          cd out
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key.pem"
+          openssl pkeyutl -sign -inkey "$RUNNER_TEMP/key.pem" -rawin -in update.json -out update.json.sig
+          rm "$RUNNER_TEMP/key.pem"
+          test "$(wc -c < update.json.sig)" -eq 64
+          test "$(sha256sum *.zip | cut -d ' ' -f 1)" = "$(jq -r .sha256 update.json)"
+          chmod 644 *
+          jq -r .notes update.json | tee ../notes.md
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # All files go up while it is a draft, so no installed copy ever sees half a release.
+        run: |
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "${GITHUB_REF_NAME#v}" --notes-file notes.md out/*
+          gh release edit "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft=false --latest
