@@ -63,17 +63,21 @@ import WebKit
 
     func takeWebView() -> WKWebView {
         defer { if keepsSpare { refillSpare(after: 0.3) } }
-        if keepsSpare, let view = spare { spare = nil; view.frame = area.bounds; return view }
+        // While its blank page is still loading, that page can win over the one that is asked for.
+        if keepsSpare, let view = spare, !view.isLoading { spare = nil; view.frame = area.bounds; return view }
         return makeWebView()
     }
 
     private func refillSpare(after delay: Double) {
         Task {
             try? await Task.sleep(for: .seconds(delay))
-            guard keepsSpare, spare == nil else { return }
-            spare = makeWebView()
-            spare!.loadHTMLString("", baseURL: nil)
+            if keepsSpare, spare == nil { makeSpare() }
         }
+    }
+
+    func makeSpare() {
+        spare = makeWebView()
+        spare!.loadHTMLString("", baseURL: nil)
     }
 
     // MARK: Tabs

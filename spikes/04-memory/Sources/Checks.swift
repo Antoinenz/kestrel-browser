@@ -14,6 +14,7 @@ import WebKit
         switch name {
         case "--check-crash": await crash()
         case "--check-protect": await protect()
+        case "--check-spare": await spare()
         case "--check-policy": await policy()
         case "--check-background": await background()
         default: print("unknown check")
@@ -45,6 +46,41 @@ import WebKit
     /// Process 0 would mean this app and everything started with it.
     func endProcess(of tab: Tab) {
         if tab.process > 1 { kill(tab.process, SIGKILL) } else { print("  no process to end") }
+    }
+
+    // MARK: A spare web view that is needed again at once
+
+    func spare() async {
+        let site = await PageServer().start()
+        let page = site.appending(path: "article")
+        for delay in [0, 5, 20, 60, 300] {
+            var (restored, loaded, times) = (0, 0, [Double]())
+            for _ in 0..<10 {
+                let tab = await open(page, settle: 200)
+                await leave()
+                await browser.sleep([tab])
+                browser.dropSpare()
+                browser.makeSpare()
+                await wait(delay)
+                let start = now()
+                browser.select(tab)
+                _ = await until(9) { tab.isReady }
+                times.append(now() - start)
+                await wait(200)
+                if tab.webView?.url == page { restored += 1 }
+                browser.close(tab)
+
+                browser.newTab(nil)
+                browser.dropSpare()
+                browser.makeSpare()
+                await wait(delay)
+                browser.go(to: page)
+                await wait(500)
+                if browser.selected?.webView?.url == page { loaded += 1 }
+                browser.close(browser.selected!)
+            }
+            print("  taken after \(delay) ms: woke with the right page \(restored) of 10, live after \(Int(times.sorted()[5])) ms; opened the right page \(loaded) of 10")
+        }
     }
 
     // MARK: A page's process dies
