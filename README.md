@@ -2,7 +2,7 @@
 
 A macOS browser that pairs an interface modelled on **[Helium](https://helium.computer)** (calm, compact, quick) with the **WebKit engine** (low RAM, low battery use, native media decode), plus a handful of tricks that make it feel instant.
 
-> Status: spikes. The first core code is in `crates/`; the apps in `spikes/` are throwaway tests. Start with [`docs/10-spike-plan.md`](docs/10-spike-plan.md) (Spike 1: Proton Pass and uBOL on WKWebExtension) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
+> Status: spikes, nearly done. The first core code is in `crates/`; the apps in `spikes/` are throwaway tests. Start with [`docs/spike-results.md`](docs/spike-results.md) and [`docs/12-implementation-plan.md`](docs/12-implementation-plan.md).
 
 ## Why this exists
 

@@ -177,7 +177,7 @@ What the free account does and does not give (general knowledge of Apple's progr
 - **Cannot:** get a Developer ID certificate, notarise, or obtain restricted entitlements through the paid program (including `com.apple.developer.web-browser.public-key-credential`).
 
 Distribution tiers:
-1. **Personal (now):** Xcode build on the author's Mac with free-account or ad-hoc signing.
+1. **Personal (now):** Xcode build on the author's Mac, signed with the same certificate every time. With ad-hoc signing macOS asks for the keychain password after each build ([Spike 4](spike-results.md)).
 2. **Public source release (supported from day one):** a README with build-from-source steps (Xcode version, how to pick a signing team or ad-hoc sign, one build script). Optionally, unsigned or ad-hoc binaries on GitHub Releases with instructions for getting past Gatekeeper (`xattr -dr com.apple.quarantine`, or System Settings > Privacy & Security > Open Anyway; the old right-click Open shortcut was reportedly removed in recent macOS, so verify). Self-compilers update with `git pull` and a rebuild.
 3. **Later, only if wanted:** pay for the Developer Program, then Developer ID + Hardened Runtime + notarisation + Sparkle 2 (EdDSA), **Sparkle >= 2.6.2** (earlier versions had a signature-check bypass), and file the passkey entitlement request.
 
@@ -222,14 +222,14 @@ Each spike maps to the unknowns in [doc 11, section 7](11-research-findings.md#7
 Tasks, checklist form:
 - [ ] Build throwaway DDG test rig (or minimal host); load uBOL and Proton Pass Safari builds
 - [ ] Run filtering, login, autofill, passkey create/get on webauthn.io
-- [ ] Harness for snapshot-on-deselect and `interactionState` restore with timings
+- [x] Harness for snapshot-on-deselect and `interactionState` restore with timings
 - [x] Harness to kill a web process and to simulate memory pressure
 - [ ] Two-profile isolation harness
 - [ ] Record results in `docs/spike-results.md`; update docs 02, 03, 05, 07
 
 ### Phase 1 - Daily-driver shell (1-3 months)
 - [ ] Cargo workspace, UniFFI bridge, Xcode project and local packages; CI build (core also on Linux)
-- [ ] Tab state machine with unit tests (no web view)
+- [ ] Tab state machine with unit tests (no web view). Done: order, selection, pinning, closing and reopening (`tabs.rs`)
 - [ ] Tab strip (deferred resize, drag, tear-off), omnibox with suggestions
 - [ ] Instant new tab; spare view per Spike 2 result
 - [ ] Snapshot/sleep/wake pipeline; termination handling; sleep policy

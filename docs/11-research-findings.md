@@ -59,7 +59,7 @@ Resolved answers to the "verify" items in docs 00-10. Source: [`reports/Kestrel 
 | "~10 s decoded-image discard" | **UNCONFIRMED**: no source or constant found. Do not rely on it | report |
 | DuckDuckGo `TabSuspensionService`: memory-pressure source with only `.critical`, sleeps non-selected tabs idle > 10 min; skips selected, pinned, loading, audible, capturing, PiP and PDF tabs; muted tabs excluded because mute state is not persisted | Confirmed | [TabSuspensionService.swift](https://github.com/duckduckgo/apple-browsers/blob/main/macOS/DuckDuckGo/TabBar/ViewModel/TabSuspensionService.swift) |
 | WebKit's own memory-pressure handler clears back-forward cache and idle processes, so Kestrel competes with it | Likely | report |
-| `.warning` arrives early enough on large-RAM Apple silicon | Unknown | Spike 4 |
+| `.warning` arrives early enough on large-RAM Apple silicon | Unknown there. On this 8 GB Mac it is on about 85% of the time, so it says little alone | [Spike 4](spike-results.md) |
 | Web view creation is cheap relative to process launch and first load (reports: a few ms to 100+ ms; one macOS 26.2 post says warm-up did not help a ~3 s delay) | Likely | report |
 | WebKit already prewarms processes (relevant to a spare view) | Unknown / unconfirmed | Spike 2 |
 | A spare unattached view helps | Unknown, unmeasured | Spike 2 |

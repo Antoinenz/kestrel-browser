@@ -15,7 +15,7 @@ Safari appears to heavily limit tabs soon after you switch away, which saves RAM
 The choice is made in the Rust core (`sleep.rs`): the app reports each tab's idle time, memory and whether it is protected, and the core names one tab or none. Then the app asks again.
 
 - **Memory is fine:** no tab sleeps, however old it is.
-- **macOS warns** (`.warning`): only tabs left more than 10 minutes ago, and only when the tabs together use more than a quarter of the Mac's memory. The second rule is needed because this 8 GB Mac is at "warning" about 80% of the time in normal use, usually because of other apps.
+- **macOS warns** (`.warning`): only tabs left more than 10 minutes ago, and only when the tabs together use more than a quarter of the Mac's memory. The second rule is needed because this 8 GB Mac is at "warning" about 85% of the time in normal use, usually because of other apps.
 - **macOS is nearly out** (`.critical`): every unprotected tab left more than 30 seconds ago, one after the other.
 - **Which one first:** the largest result of idle time times memory. A big page left a while ago goes before a small one left long ago.
 - **Never:** the current tab, and protected ones (below). Pinned tabs and running downloads join that list when they exist.
