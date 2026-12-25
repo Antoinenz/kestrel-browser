@@ -130,13 +130,14 @@ final class Checks {
         expect(first.canGoBack, "the page before it is still there")
         window.pageBack(nil)
         expect(first.trouble == nil && first.title == "Article", "and going back shows it")
-        _ = await js(first, "const e = document.querySelector('textarea'); e.focus(); document.execCommand('insertText', false, 'Half a message'); scrollTo(0, 2000)")
+        // The wheel ends the time in which the app keeps the old place.
+        _ = await js(first, "dispatchEvent(new Event('wheel')); const e = document.querySelector('textarea'); e.focus(); document.execCommand('insertText', false, 'Half a message'); scrollTo(0, 2000)")
         try? await Task.sleep(for: .milliseconds(1500))
         let old = first.process
         kill(old, SIGKILL)
         await until("a page whose process dies comes back") { first.isReady && first.process != old && first.process > 0 }
         await until("with what was typed") { await js(first, "return document.querySelector('textarea').value") as? String == "Half a message" }
-        await until("and where it was scrolled") { await number(first, "return scrollY") == 2000 }
+        await until("and where it was scrolled") { await number(first, "return Math.round(scrollY)") == 2000 }
 
         // Finding words and answering messages
         window.findInPage(nil)
