@@ -1,6 +1,6 @@
 # App icon directions
 
-Three Icon Composer bundles to choose from. `previews/overview.png` shows them at 512, 128, 32 and 16 pixels, light and dark.
+Three Icon Composer bundles. **Stack is the one in use** (chosen 2026-12-26, for now); the app has its own copy in `apps/mac/App`. `previews/overview.png` shows them at 512, 128, 32 and 16 pixels, light and dark.
 
 ## Hover
 A kestrel seen from above, holding still: two chestnut wings, a cream body and the dark band across the tail, on slate blue.
