@@ -3,3 +3,14 @@
 CLAUDE.md
 .claude/
 .cursor/
+
+# macOS and Xcode
+.DS_Store
+DerivedData/
+build/
+.build/
+.swiftpm/
+xcuserdata/
+
+# Local secrets
+.env*
