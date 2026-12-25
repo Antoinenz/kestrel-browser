@@ -16,6 +16,9 @@ final class BrowserApplication: NSApplication {
 
 @main struct Main {
     static func main() {
+        // The windows are remembered by the browser itself. With macOS's own way, the app would not start after a crash
+        // until someone has answered whether to reopen the windows.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true, "NSQuitAlwaysKeepsWindows": false])
         let app = BrowserApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
