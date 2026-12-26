@@ -38,7 +38,17 @@ Nothing about the user is sent. GitHub sees the address the request comes from, 
 
 Only then is the quarantine mark removed, which would otherwise make macOS refuse it.
 
-**Swapping** is one step (`renamex_np` with `RENAME_SWAP`): the old and the new app change places, so there is no moment without an app. If the user may not write to the folder, the app asks for an administrator, but only after Relaunch Now, never while quitting.
+**Swapping** is one step (`renamex_np` with `RENAME_SWAP`): the old and the new app change places, so there is no moment without an app. Who may do that depends on whose app it is:
+
+| | What happens |
+| --- | --- |
+| The app belongs to this account | It changes places with the new version, wherever that was unpacked |
+| It belongs to another account, and this one may write to the folder, as every administrator may to Applications | An app of someone else can't be moved out of its folder, only within it. So the new version first goes next to it under a hidden name (`.<app>.<id>.old`), and they change places there. The old version stays under that name until the account it belongs to opens the browser, because only that one can delete it |
+| This account may not write to the folder | An administrator's password is needed. The app only asks after Relaunch Now, never while quitting. The new version waits in `/private/tmp` for that, because macOS keeps even administrators out of the folder for temporary files of an account. Afterwards the app belongs to the system |
+
+If a group may write to the folder, the new version is shared with that group. So the second case only comes up once, whoever makes the next update.
+
+Up to 0.6.0 the second case asked for a password, and then failed. Those copies have to be replaced by hand once.
 
 **Quitting waits for a task** that writes everything down and puts the new version in place. So nothing may quit the app, or ask a question, from inside a task on the main actor: that task would wait for itself. `outsideOfTasks` is for this. Relaunch Now in 0.5.0 and before got stuck that way, after Check for Updates.
 

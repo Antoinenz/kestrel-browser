@@ -310,6 +310,49 @@ final class Checks {
         do { try updater.install() } catch { print("      ", error.localizedDescription) }
         expect(installed() == "99.0.1" && Updater.isIntact(app), "it is put in place, whole")
         expect((try? files.contentsOfDirectory(atPath: home.path)) == ["Browser.app"] && updater.ready == nil, "and nothing is left behind")
+
+        // An app of another account can't leave its folder and nothing in it can be deleted. So does one without the right to write.
+        func lock(_ app: URL, _ mode: Int) {
+            for path in [""] + files.subpaths(atPath: app.path)! {
+                let file = app.appending(path: path)
+                if (try? file.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])).map({ $0.isDirectory! && !$0.isSymbolicLink! }) == true {
+                    try! files.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+                }
+            }
+        }
+        publish("99.0.2", signedBy: maker)
+        try? await updater.look()
+        lock(app, 0o555)
+        do { try updater.install() } catch { print("      ", error.localizedDescription) }
+        expect(installed() == "99.0.2" && Updater.isIntact(app) && updater.ready == nil, "an app of another account of this Mac is replaced without a password")
+        let left = try! files.contentsOfDirectory(atPath: home.path).filter { $0 != "Browser.app" }
+        expect(left.count == 1 && left[0].hasPrefix(".Browser.app.") && left[0].hasSuffix(".old"), "its old version stays, hidden, as only that account can delete it")
+        lock(home.appending(path: left[0]), 0o755)
+        try! Data().write(to: home.appending(path: ".Browser.app.mine.old"))
+        updater.removeLeftovers()
+        expect(Set(try! files.contentsOfDirectory(atPath: home.path)) == ["Browser.app", ".Browser.app.mine.old"], "which it does, and deletes nothing else")
+        try! files.removeItem(at: home.appending(path: ".Browser.app.mine.old"))
+
+        // As the folder for apps of a Mac is: every administrator may write to it.
+        publish("99.0.3", signedBy: maker)
+        try? await updater.look()
+        try! files.setAttributes([.posixPermissions: 0o775], ofItemAtPath: home.path)
+        do { try updater.install() } catch { print("      ", error.localizedDescription) }
+        let group = { (file: URL) in try! files.attributesOfItem(atPath: file.path)[.groupOwnerAccountID] as! Int }
+        let modes = ([""] + files.subpaths(atPath: app.path)!).map { try! files.attributesOfItem(atPath: app.appending(path: $0).path)[.posixPermissions] as! Int }
+        expect(installed() == "99.0.3" && Updater.isIntact(app) && modes.allSatisfy { $0 & 0o020 != 0 && $0 & 0o002 == 0 } && group(app) == group(home), "where a group may replace the app, it may also delete it")
+        try! files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path)
+
+        // What an administrator would run, here without being one.
+        let odd = folder.appending(path: "It's \"odd\" $HOME/Browser.app"), next = folder.appending(path: "New/Browser.app")
+        try! files.createDirectory(at: odd.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! files.copyItem(at: Bundle.main.bundleURL, to: odd)
+        tool("/bin/sh", "-c", Updater.script(odd, next))
+        expect(Updater.info(odd)["CFBundleShortVersionString"] as? String == "99.0.3" && Updater.isIntact(odd) && !files.fileExists(atPath: next.path)
+            && (try? files.contentsOfDirectory(atPath: odd.deletingLastPathComponent().path)) == ["Browser.app"], "an administrator can replace it, whatever the folder is called")
+        tool("/bin/sh", "-c", Updater.script(odd, next))
+        expect(Updater.info(odd)["CFBundleShortVersionString"] as? String == "99.0.3" && Updater.isIntact(odd), "and gets the old one back if the new one is gone")
+
         let marks = (try? app.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties
         expect(marks == nil, "macOS will open it without a question")
 
@@ -328,6 +371,8 @@ final class Checks {
         // What a browser writes counts as from the web, and macOS would ask on the screen before opening it.
         tool("/usr/bin/xattr", "-dr", "com.apple.quarantine", app.path)
         publish("99.0.0", id: Self.otherApp, also: ["LSBackgroundOnly": true], signedBy: maker)
+        // The app belongs to another account here too. Not if that failed above, because then it would ask for a password.
+        if failures == 0 { lock(app, 0o555) }
         let copy = Process(), start = ContinuousClock.now
         (copy.executableURL, copy.arguments) = (app.appending(path: "Contents/MacOS/\(Bundle.main.executableURL!.lastPathComponent)"), ["--check-relaunch-copy"])
         copy.environment = ProcessInfo.processInfo.environment.merging([
@@ -343,6 +388,7 @@ final class Checks {
         let mark = app.appendingPathExtension("opened")
         await until("which opens by itself") { (try? String(contentsOf: mark, encoding: .utf8)) == "99.0.0" }
         tool("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-u", app.path)
+        for name in (try? files.contentsOfDirectory(atPath: home.path)) ?? [] where name.hasSuffix(".old") { lock(home.appending(path: name), 0o755) }
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 

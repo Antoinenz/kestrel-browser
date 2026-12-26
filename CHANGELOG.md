@@ -2,6 +2,7 @@
 
 ## 0.7.0
 
+- Updating works when another account of the same Mac had installed the browser, and needs no password there. Until now it asked for one and then opened the old version again. **If that happens to you, download this version once and drag it to Applications**; from then on it updates itself
 - Help > Report a Problem opens a window: say what happened, add pictures, and choose what goes along, such as the last things you clicked or the last crash. You can read all of it first. It is sealed on your Mac so that only the maker of the browser can read it, and it doesn't say who you are
 - Right-clicking a page no longer offers Siri, or services such as the search in Safari. They are still in the app's menu
 

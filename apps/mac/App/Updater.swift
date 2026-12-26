@@ -51,7 +51,12 @@ final class Updater {
 
     /// Looks shortly after the start and then every six hours, if the user lets it.
     func start() {
-        Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.lookQuietly() } }
+        Timer.scheduledTimer(withTimeInterval: 15, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.removeLeftovers()
+                self?.lookQuietly()
+            }
+        }
         timer = .scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.lookQuietly() } }
         timer?.tolerance = 1800
     }
@@ -147,23 +152,79 @@ final class Updater {
     /// Swaps the waiting version with the app. Only asks for an administrator's password when the user is waiting for it.
     func install(mayAsk: Bool = false) throws {
         guard let (_, new) = ready else { return }
+        Self.share(new, in: app.deletingLastPathComponent())
         // Both apps change places at once, so there is no moment without one.
-        if renamex_np(new.path, app.path, UInt32(RENAME_SWAP)) != 0 {
+        if !Self.swap(new, app) {
             let reason = String(cString: strerror(errno))
-            guard mayAsk else { throw Problem.cannotReplace(reason) }
-            try Self.replaceAsAdministrator(app, with: new)
+            if try !swapWithinFolder(new) {
+                guard mayAsk else { throw Problem.cannotReplace(reason) }
+                try Self.replaceAsAdministrator(app, with: new)
+            }
         }
         ready = nil
         try? FileManager.default.removeItem(at: new.deletingLastPathComponent())
     }
+    nonisolated private static func swap(_ a: URL, _ b: URL) -> Bool { renamex_np(a.path, b.path, UInt32(RENAME_SWAP)) == 0 }
+
+    /// An app that belongs to another account of this Mac can't leave its folder, but whoever may write to the folder can
+    /// give it another name there. False if not even that is allowed; then everything is as it was.
+    private func swapWithinFolder(_ new: URL) throws -> Bool {
+        let near = leftover(UUID().uuidString)
+        guard rename(new.path, near.path) == 0 else { return false }
+        guard Self.swap(near, app) else {
+            guard rename(near.path, new.path) == 0 else { throw Problem.cannotReplace(String(cString: strerror(errno))) }
+            return false
+        }
+        // This is the old one now. Unless it is shared, only the account it belongs to can delete it: `removeLeftovers`.
+        try? FileManager.default.removeItem(at: near)
+        return true
+    }
+    /// Next to the app, hidden, and without the ending of an app, so that macOS doesn't offer to open it.
+    private func leftover(_ id: String) -> URL { app.deletingLastPathComponent().appending(path: ".\(app.lastPathComponent).\(id).old") }
+    /// Old versions that the account which replaced them could not delete, but this one can.
+    func removeLeftovers() {
+        let folder = app.deletingLastPathComponent(), (start, end) = (".\(app.lastPathComponent).", ".old")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where name.hasPrefix(start) && name.hasSuffix(end) {
+            if UUID(uuidString: String(name.dropFirst(start.count).dropLast(end.count))) != nil { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
+        }
+    }
+
+    /// Whoever may replace the app because the folder is theirs to write to, as that of every administrator is, may also
+    /// delete it. So the next update doesn't depend on which account made this one.
+    nonisolated private static func share(_ new: URL, in folder: URL) {
+        var about = stat()
+        guard stat(folder.path, &about) == 0, about.st_mode & S_IWGRP != 0, about.st_mode & S_ISVTX == 0 else { return }
+        for file in [new.path] + (FileManager.default.subpaths(atPath: new.path) ?? []).map({ new.path + "/" + $0 }) {
+            var its = stat()
+            guard lstat(file, &its) == 0, its.st_mode & S_IFMT != S_IFLNK, chown(file, uid_t.max, about.st_gid) == 0 else { continue }
+            chmod(file, (its.st_mode & 0o7777) | S_IWGRP)
+        }
+    }
 
     private static func replaceAsAdministrator(_ app: URL, with new: URL) throws {
+        // macOS keeps even administrators out of the folder for temporary files of an account, but not out of this one.
+        var place = Array("/private/tmp/update.XXXXXX".utf8CString)
+        guard mkdtemp(&place) != nil else { throw Problem.cannotReplace(String(cString: strerror(errno))) }
+        let folder = URL(filePath: String(decoding: place.dropLast().map(UInt8.init(bitPattern:)), as: UTF8.self))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let open = folder.appending(path: new.lastPathComponent)
+        try FileManager.default.moveItem(at: new, to: open)
+        do {
+            let text = { (s: String) in "\"" + s.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }
+            let prompt = String(localized: "The new version is about to be put in place.")
+            try run("/usr/bin/osascript", "-e", "do shell script \(text(script(app, open))) with prompt \(text(prompt)) with administrator privileges")
+        } catch {
+            // Still there for another try.
+            try? FileManager.default.moveItem(at: open, to: new)
+            throw error
+        }
+    }
+    /// What an administrator runs. The app then belongs to the system and its administrators, so that no other account can
+    /// change what everyone opens.
+    nonisolated static func script(_ app: URL, _ new: URL) -> String {
         let quote = { (url: URL) in "'" + url.path.replacing("'", with: "'\\''") + "'" }
         let (app, new, old) = (quote(app), quote(new), quote(app.appendingPathExtension("old")))
-        let shell = "rm -rf \(old) && mv \(app) \(old) && { mv \(new) \(app) || { mv \(old) \(app); exit 1; }; } && rm -rf \(old)"
-        let text = { (s: String) in "\"" + s.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"") + "\"" }
-        let prompt = String(localized: "The new version is about to be put in place.")
-        try run("/usr/bin/osascript", "-e", "do shell script \(text(shell)) with prompt \(text(prompt)) with administrator privileges")
+        return "rm -rf \(old) && mv \(app) \(old) && { mv \(new) \(app) || { mv \(old) \(app); exit 1; }; } && rm -rf \(old) && { chown -R root:admin \(app) && chmod -R g+w \(app) || true; }"
     }
 
     /// Opens the app again once this one has quit. Right after that macOS sometimes only brings the old one forward,
