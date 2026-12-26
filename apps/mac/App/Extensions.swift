@@ -27,6 +27,8 @@ import WebKit
     @ObservationIgnored let controller: WKWebExtensionController
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private var starting: Task<Void, Never>?
+    /// The popup that was opened last, and when it closed. Seconds since the Mac started.
+    @ObservationIgnored private var popup: (id: String, popover: NSPopover?, closed: TimeInterval?)?
     /// The windows of this profile, the front one first.
     @ObservationIgnored var windows: () -> [BrowserWindow] = { [] }
     @ObservationIgnored var openWindow: () -> BrowserWindow? = { nil }
@@ -268,8 +270,22 @@ extension Extensions: WKWebExtensionControllerDelegate {
     func webExtensionController(_ c: WKWebExtensionController, presentActionPopup action: WKWebExtension.Action, for context: WKWebExtensionContext) async throws {
         guard let window = (action.associatedTab as? Tab)?.owner ?? windows().first else { return }
         action.popupWebView?.isInspectable = true
-        let button = window.button(for: context.uniqueIdentifier)
+        let button = window.button(for: context.uniqueIdentifier), id = context.uniqueIdentifier
+        if let popover = action.popupPopover {
+            NotificationCenter.default.removeObserver(self, name: NSPopover.willCloseNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(popupCloses), name: NSPopover.willCloseNotification, object: popover)
+            popup = (id, popover, nil)
+        }
         action.popupPopover?.show(relativeTo: button.bounds, of: button, preferredEdge: button.isFlipped ? .maxY : .minY)
+    }
+
+    @objc private func popupCloses(_ notification: Notification) { popup?.closed = ProcessInfo.processInfo.systemUptime }
+    /// Closes the popup of this extension. True if it was open when the mouse button went down, so the click is done with it.
+    func closePopup(of id: String, since pressed: TimeInterval) -> Bool {
+        guard let popup, popup.id == id else { return false }
+        if let closed = popup.closed { return closed >= pressed - 0.05 }
+        popup.popover?.performClose(nil)
+        return true
     }
 
     /// Safari hands these to the extension's app. The few that Proton Pass needs are answered here. Its other messages,
