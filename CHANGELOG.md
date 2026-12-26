@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - Hold the back or forward button down, or right-click it, to go to any page before or after this one
 - Right-click the reload button to reload without the cache, or to empty this site's cache first
