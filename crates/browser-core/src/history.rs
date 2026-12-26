@@ -85,6 +85,23 @@ impl History {
         found.into_iter().cloned().collect()
     }
 
+    /// Adds a page from another browser. Doing it again changes nothing. True if the page was not known.
+    pub fn import(&mut self, page: Page) -> bool {
+        let Some(&i) = self.by_url.get(&page.url) else {
+            self.add(page);
+            return true;
+        };
+        let entry = &mut self.entries[i];
+        entry.page.visits = entry.page.visits.max(page.visits);
+        entry.weight = weight(entry.page.visits);
+        entry.page.last_visit = entry.page.last_visit.max(page.last_visit);
+        if entry.page.title.is_empty() {
+            entry.title = fold(&page.title);
+            entry.page.title = page.title;
+        }
+        false
+    }
+
     pub fn forget(&mut self, is_gone: impl Fn(&Page) -> bool) {
         self.entries.retain(|e| !is_gone(&e.page));
         self.by_url = self.entries.iter().enumerate().map(|(i, e)| (e.page.url.clone(), i)).collect();
@@ -194,6 +211,22 @@ mod tests {
         assert_eq!(h.suggest("b.nz", 5, 60), [page("https://b.nz/", "Harrier", 3, 20)]);
         assert_eq!(h.suggest("kite", 5, 60), [page("https://a.nz/", "Kite", 4, 50)]);
         assert_eq!(h.into_pages().count(), 2);
+    }
+
+    #[test]
+    fn importing_twice_changes_nothing() {
+        let page = |title: &str, visits, last_visit| Page {
+            url: "https://a.nz/".into(),
+            title: title.into(),
+            visits,
+            last_visit,
+        };
+        let mut h = History::default();
+        h.record("https://a.nz/", "", 50);
+        assert!(!h.import(page("Kite", 3, 40)) && !h.import(page("Kite", 3, 40)));
+        assert_eq!(h.recent("", 5), [page("Kite", 3, 50)]);
+        assert!(h.import(Page { url: "https://b.nz/".into(), ..page("Hawk", 1, 10) }));
+        assert_eq!(h.recent("hawk", 5).len(), 1);
     }
 
     fn history(pages: &[(&str, &str, u32, i64)]) -> History {

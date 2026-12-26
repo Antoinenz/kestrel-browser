@@ -235,6 +235,26 @@ impl Store {
         Ok(())
     }
 
+    /// Adds what another browser had. Doing it again changes nothing, and what is here already keeps its title.
+    pub fn import(&mut self, profile: i64, pages: &[Page], bookmarks: &[Bookmark]) -> Result<()> {
+        let change = self.db.transaction()?;
+        {
+            let mut add = change.prepare(
+                "INSERT INTO page (profile, url, title, visits, last_visit) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT DO UPDATE SET visits = max(visits, ?4), last_visit = max(last_visit, ?5), title = iif(title = '', ?3, title)",
+            )?;
+            for page in pages {
+                add.execute(params![profile, page.url, page.title, page.visits, page.last_visit])?;
+            }
+            let mut add =
+                change.prepare("INSERT OR IGNORE INTO bookmark (profile, url, title, added) VALUES (?, ?, ?, ?)")?;
+            for mark in bookmarks {
+                add.execute(params![profile, mark.url, mark.title, mark.added])?;
+            }
+        }
+        change.commit()
+    }
+
     // MARK: Windows
 
     pub fn windows(&self) -> Result<Vec<SavedWindow>> {
@@ -375,6 +395,21 @@ mod tests {
         store.visit(2, "https://late.nz/", "", 1).unwrap();
         store.forget_profile(work.id).unwrap();
         assert!(store.removed_profiles().unwrap().is_empty() && store.pages(2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn importing_keeps_what_is_there() {
+        let mut store = Store::in_memory().unwrap();
+        store.visit(1, "a", "", 50).unwrap();
+        store.save_bookmark(1, &Bookmark { url: "a".into(), title: "Mine".into(), added: 5 }).unwrap();
+        let page = |url: &str| Page { url: url.into(), title: "T".into(), visits: 3, last_visit: 40 };
+        let mark = |url: &str| Bookmark { url: url.into(), title: "Theirs".into(), added: 1 };
+        for _ in 0..2 {
+            store.import(1, &[page("a"), page("b")], &[mark("a"), mark("b")]).unwrap();
+        }
+        assert_eq!(store.pages(1).unwrap(), [Page { last_visit: 50, ..page("a") }, page("b")]);
+        assert_eq!(store.bookmarks(1).unwrap().iter().map(|b| &b.title[..]).collect::<Vec<_>>(), ["Theirs", "Mine"]);
+        assert!(store.pages(2).unwrap().is_empty());
     }
 
     #[test]

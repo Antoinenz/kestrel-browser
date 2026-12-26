@@ -4,6 +4,7 @@
 pub mod bangs;
 pub mod disk;
 pub mod history;
+pub mod import;
 pub mod omnibox;
 pub mod search;
 pub mod sleep;
