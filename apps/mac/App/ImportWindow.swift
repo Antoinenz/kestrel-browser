@@ -220,7 +220,7 @@ struct ImportView: View {
             case .bookmarks: "The bookmarks could not be read."
             case .history: "The history could not be read."
             case .tabs: "The open tabs could not be read."
-            case .cookies: "The cookies could not be read."
+            case .cookies: "The cookies could not be brought over."
             }
         }
         return .done(good, missed)
@@ -250,12 +250,15 @@ struct ImportView: View {
         state = .working
         Task {
             do {
-                let new = try await source.bring(wanted, into: profile.core, icons: profile.icons.folder)
+                var new = try await source.bring(wanted, into: profile.core, icons: profile.icons.folder)
                 profile.icons.lookAgain()
-                // First, so that the pages find them.
-                let sites = await profile.take(new.cookies)
+                // First, so that the pages find them. But the tabs come, whatever WebKit does.
+                var sites: Int?
+                let cookies = new.cookies
+                await within(.seconds(60)) { sites = await profile.take(cookies) }
+                if sites == nil { new.missed.append(.cookies) }
                 let open = session.open(new.windows, in: info)
-                state = lines(new, tabs: open.tabs, windows: open.windows, sites: sites)
+                state = lines(new, tabs: open.tabs, windows: open.windows, sites: sites ?? 0)
                 session.bookmarksChanged()
                 if open.windows > 0, !Session.isCheck { AppDelegate.shared?.panels.window("Import")?.makeKeyAndOrderFront(nil) }
             } catch ImportError.NotAllowed { state = .notAllowed } catch { state = .failed(error.localizedDescription) }
