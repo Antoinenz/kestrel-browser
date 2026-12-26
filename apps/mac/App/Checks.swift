@@ -1294,7 +1294,12 @@ final class Checks {
         var at = plus.superview!.convert(NSPoint(x: plus.frame.midX, y: 14), to: nil)
         strip.pointer = { at }
         var highest = 0
-        for i in 0..<25 { window.newTab(nil); see.settle(); if i % 5 == 0 { strip.pointerMoved() }; highest = max(highest, filled()) }
+        var places: Set<CGFloat> = []
+        for i in 0..<25 {
+            window.newTab(nil); see.settle(); if i % 5 == 0 { strip.pointerMoved() }; highest = max(highest, filled())
+            if see.items.last!.frame.width < 216 { places.insert(plus.frame.minX) }
+        }
+        expect(places.count == 1, "once the strip is full, the button for a new tab stays where it is \(places)")
         expect(highest == 1 && filled() == 1, "with the pointer resting on the strip, one tab at most is lit \(highest) \(filled())")
         expect(see.items.filter(\.hasLine).count == window.tabs.count - 4 && see.items.allSatisfy { !$0.clipsToBounds }, "there is a line between two plain ones, and none beside a filled one")
         await picture(window, "74-pointer-dark")

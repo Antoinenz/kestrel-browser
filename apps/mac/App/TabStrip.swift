@@ -21,6 +21,8 @@ final class TabStrip: NSView {
     /// Set after closing a tab with the mouse: widths stay put until the pointer leaves, so the next
     /// close button lands under it.
     private var frozenWidth: CGFloat?
+    /// Of a tab that is not pinned, with the gap after it.
+    private var width = widest
     var isAtSide = false { didSet { if isAtSide != oldValue { (offset, shouldReveal) = (0, true); reload() } } }
     /// The window buttons are not there in full screen.
     var isFullScreen = false { didSet { needsLayout = true } }
@@ -141,11 +143,14 @@ final class TabStrip: NSView {
     private func layRow() {
         let pins = browser.tabs.filter(\.isPinned).count
         let room = bounds.width - leading - Look.row - Look.gap * 2 - CGFloat(pins) * Self.pinned
-        let width = min(frozenWidth ?? Self.widest, Self.widest, room / CGFloat(max(1, items.count - pins))).rounded(.down)
-        var x = leading
+        // Not rounded, or what is left over would change with every tab, and the button behind them would jump about.
+        width = min(frozenWidth ?? Self.widest, Self.widest, room / CGFloat(max(1, items.count - pins)))
+        var end = leading, x = leading
         slots = browser.tabs.map { tab in
-            defer { x += tab.isPinned ? Self.pinned : width }
-            return NSRect(x: x, y: 0, width: (tab.isPinned ? Self.pinned : width) - Look.gap, height: Look.row)
+            let start = x
+            end += tab.isPinned ? Self.pinned : width
+            x = end.rounded()
+            return NSRect(x: start, y: 0, width: x - start - Look.gap, height: Look.row)
         }
         for (item, slot) in zip(items, slots) {
             let at = drag.flatMap { $0.tab === item.tab ? min(max($0.at.x, leading), x - Look.gap - slot.width) : nil } ?? slot.minX
@@ -209,7 +214,7 @@ final class TabStrip: NSView {
 
     func close(_ item: TabItem) {
         guard let tab = item.tab else { return }
-        if !tab.isPinned { frozenWidth = item.frame.width + Look.gap }
+        if !tab.isPinned { frozenWidth = width }
         browser.close(tab)
     }
 
