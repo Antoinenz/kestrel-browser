@@ -127,6 +127,8 @@ Package `ExtensionHost`, ported from DuckDuckGo's `SharedPackages/WebExtensions`
 
 ## 7. Profiles
 
+Built on 2026-12-26, see [04](04-profiles.md#what-is-built).
+
 - `WKWebsiteDataStore(forIdentifier: UUID)` per profile; `nonPersistent()` for private windows.
 - **Persist the UUIDs ourselves** (`Profile.dataStoreID` in the core's store). Do not rely on `fetchAllDataStoreIdentifiers` as the source of truth; use it to reconcile orphans.
 - **Teardown**: close tabs, release **all** web views using the store (including spares and warm views), then `remove(forIdentifier:)`. Delete profile rows and snapshots after success.

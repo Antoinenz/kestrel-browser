@@ -24,11 +24,12 @@ Kestrel is new and changes quickly. The name may change too.
 - Pinned tabs, find in page, zoom, downloads.
 - Extensions made for Safari, such as Proton Pass and uBlock Origin Lite.
 - Bookmarks, and a history you can search and delete.
+- Profiles, such as one for work, each with its own windows, logins and extensions.
 - It updates itself.
 
 The interface follows [Helium](https://helium.computer), which gets a lot right. The engine is WebKit, the one in Safari. The logic is written in Rust, with a thin layer of Swift and AppKit on top.
 
-Still to come: profiles, importing from other browsers, and vertical tabs.
+Still to come: importing from other browsers and vertical tabs.
 
 ## Install
 

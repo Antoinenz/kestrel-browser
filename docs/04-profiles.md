@@ -1,5 +1,17 @@
 # 04 - Profiles
 
+## What is built
+
+(2026-12-26)
+
+- A profile has its own windows, logins, history, bookmarks, icons and extensions. A window belongs to one profile.
+- The profile button in the toolbar lists them and goes to a window of the one you choose, or opens one. The Profiles menu does the same. With more than one profile the button shows its first letter in its colour.
+- Settings > Profiles changes names and colours, makes profiles and deletes them. The extensions page asks for which profile.
+- Links from other apps open in the window in front, or in the profile used last.
+- Deleting a profile closes its windows and hides it at once. Its data goes a few seconds later, when WebKit lets go of it, or after the next start if the app quits before that. Until then the database remembers it as `removed`.
+
+Not built: a fixed profile for links from other apps, moving a tab to another profile, session cookies that outlast a restart.
+
 ## Building block
 
 `WKWebsiteDataStore(forIdentifier: UUID)` (macOS 14+; Apple documents it as the way to implement profile browsing) creates a **persistent, isolated** data store. Spike 5 checked that cookies, local storage, IndexedDB, Cache Storage, files, service workers and the HTTP cache are all separate and outlast a restart ([results](spike-results.md)). Create one per profile and assign it to the `WKWebViewConfiguration` of every web view in that profile.
@@ -33,7 +45,9 @@ Use `WKWebsiteDataStore.fetchDataRecords` / `removeData` for per-profile data cl
 
 About 11 MB for a spare web view, no matter in which profile. All profiles share one network process. A new profile is as fast as an old one. Each has its own HTTP cache of at most about 75 MB.
 
-**When profiles can be deleted:** WebKit crashes if `WKWebsiteDataStore.remove(forIdentifier:)` is the first thing it is asked after a start, so make a web view before. It also leaves the data of extensions behind, in `~/Library/WebKit/<bundle id>/WebExtensions/<identifier>`. Delete that folder, too. (Seen 2026-12-26.)
+**Seen while building it** (2026-12-26). WebKit crashes if `WKWebsiteDataStore.remove(forIdentifier:)` is the first thing it is asked after a start, so make a web view before. It also leaves the data of extensions behind, in `~/Library/WebKit/<bundle id>/WebExtensions/<identifier>`. Delete that folder, too.
+
+A page can stay in memory, and keep its store in use, after nothing of ours holds it: while it is loading, or while it has not answered `callAsyncJavaScript`. A hidden page never paints, so a script that waits for the next frame never answers. `WKWebView.end()` closes the page inside WebKit, which answers everything. Every page that is dropped goes through it.
 
 ## What "profiles that work how you want" should mean
 
