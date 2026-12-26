@@ -47,8 +47,13 @@ Done 2026-12-26, after the owner's pictures of Helium. Menus are made when they 
 | Reload | Reload, without the cache, or after deleting this site's copies (`OpenProfile.deleteCopies`; never cookies or storage) |
 | A tab | As in Helium, without split view and groups. At the side, "left" and "right" become "above" and "below" |
 | An empty place in the strip | New tab, reopen, bookmark all, tabs at the side, settings. No window names and no task manager |
-| The address field | macOS's own menu, with Paste and Go or Paste and Search, and Always Show Full Addresses. The clipboard is read when the menu opens, and not even then if macOS would ask the user |
+| The address field | Cut, copy, paste, Paste and Go or Paste and Search, delete, select all, and Always Show Full Addresses. Our own menu, because macOS puts Siri, a search in Safari and spelling into its own. The clipboard is read when the menu opens, and not even then if macOS would ask the user |
+| The puzzle piece | A line for each extension that runs, with a pin and a gear in it (`ExtensionRow`). The menu stays open while pinning |
+| An extension's button | What the extension adds, options, remove from the toolbar, restart, turn off |
+| The profile button | The profiles with their pictures and what is open in each ([04](04-profiles.md)) |
 | The page | Back, reload, bookmark, save, print, source, inspect, and what extensions add (WebKit does that). Everything else is in a submenu |
+
+macOS 27 leaves pictures out of menus unless an app asks for them. `NSMenuItem.show` asks, for pictures that tell things apart: icons of sites, extensions and profiles. Plain symbols are left to macOS.
 
 The source of a page opens in a tab of its own under a `view-source:` address (`PageSource.swift`). The text is what WebKit still has, kept in memory with the tab, so the site is not asked again and such tabs do not come back after quitting.
 
@@ -59,6 +64,8 @@ The source of a page opens in a tab of its own under a `view-source:` address (`
 | 13,000+ `!bangs` resolved on the device, so `!w kestrel` goes straight to Wikipedia | Same, in the Rust core (`bangs.rs`), tried in the spike's address bar: 13,629 triggers from [Kagi's open list](https://github.com/kagisearch/bangs) (MIT), refreshed by hand with `scripts/refresh-bangs.sh`. A bang we do not know goes to DuckDuckGo, which knows its own | 1 |
 | Few, clean suggestions; history, bookmarks and search suggestions can each be turned off | Done, with history and bookmarks as one choice. Sites that are visited often complete themselves in the field, and tabs that are open are offered too, as in Safari | 1 |
 | The list is one piece with the address bar | Done 2026-12-26: it begins behind the field, in the same colour | 1 |
+| The address is short, and only the site is bright. The first click selects it as it is, a click into it shows all of it | Done 2026-12-26 (`address.rs`, `AddressField`). Copying the short one copies the whole address. Settings > Appearance shows whole addresses always | 1 |
+| A choice of search engines | Done 2026-12-26 (`search.rs`): DuckDuckGo, Google, Bing, Brave, Ecosia, Kagi, Qwant, Startpage, or an address with `%s` | 1 |
 | Search suggestions off in private windows | Same | 1 |
 
 ## Privacy
@@ -109,6 +116,8 @@ Every picture on helium.computer was looked at on 2026-12-25 (there are no video
 | Frameless | 3 | Only the border around the page |
 
 **The page** is a rounded panel inside the window: 3 from the edges, corners of 8 to 9, a hairline border.
+
+In Kestrel the line can be turned off. The preview of a link lies in the lower corner, so the page's own curve cuts it, and moves to the other side if the link is there. The scrollbar beside the page is macOS's slim one (`scrollbar-width: thin` as a style of the user, which pages can override), and ends where the corners begin to curve: WebKit does that on macOS 27 for a web view that knows its corners (`PageView.cornerConfiguration`). `--check-edges` looks at all of this.
 
 **Tabs**
 - The current tab is a filled rounded rectangle (corner 8) in the same colour as the address bar. Other tabs have no background, only a hairline 16 high between them.

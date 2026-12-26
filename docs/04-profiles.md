@@ -5,8 +5,9 @@
 (2026-12-26)
 
 - A profile has its own windows, logins, history, bookmarks, icons and extensions. A window belongs to one profile.
-- The profile button in the toolbar lists them and goes to a window of the one you choose, or opens one. The Profiles menu does the same. With more than one profile the button shows its first letter in its colour.
-- Settings > Profiles changes names and colours, makes profiles and deletes them. The extensions page asks for which profile.
+- The profile button in the toolbar lists them and goes to a window of the one you choose, or opens one. It says how many tabs are open in each. The Profiles menu does the same. The button shows the picture of the profile.
+- The picture is a photo, or the first letter on a colour. The oldest profile starts with the photo of the Mac account, read with `CBUserIdentity`, which asks nobody and stays on this Mac. Chosen photos are kept as small squares in `Photos/` in the app's folder.
+- Settings > Profiles changes names and pictures, makes profiles and deletes them. The extensions page asks for which profile.
 - Links from other apps open in the window in front, or in the profile used last.
 - Deleting a profile closes its windows and hides it at once. Its data goes a few seconds later, when WebKit lets go of it, or after the next start if the app quits before that. Until then the database remembers it as `removed`.
 

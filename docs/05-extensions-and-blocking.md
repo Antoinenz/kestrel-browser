@@ -45,6 +45,7 @@ Built since 2026-12-26, in `apps/mac/App/Extensions.swift`. It was small enough 
 - Extensions made for Safari are found in the installed apps. Others can be added from a folder or ZIP. Nothing runs before the user has seen what it may do and turned it on. Later requests for more are asked too.
 - The first page waits for extensions, but never longer than a second. Rules that are still being prepared start to work later: about 8 seconds after uBlock Origin Lite is turned on for the first time.
 - Toolbar buttons are changed in place, because a popup closes when its button is replaced.
+- One that hangs can be restarted: right-click its button, or Settings > Extensions. It is unloaded, read again and loaded under the same name and address, so what it has saved stays (`--check-kept` tests that on disk). Pages that are open get it back when they are reloaded.
 
 Still open: uBOL prepares its rules again on every start ([Spike 5](spike-results.md)), and native messages are answered for Proton Pass only.
 

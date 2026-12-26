@@ -194,15 +194,21 @@ One program, one SQLite file in WAL mode, in its own LXC, listening on the LAN s
 - One device key per account, kept in the keychain with the account key. Its clock may not run backwards for long: a request with an older time than the last one is refused, so keep the last number too, or sign in again with a new key.
 - Not built: the windows for all this, sending the feedback, the 90 days of history, emails in other languages, and deleting unused accounts.
 
-## For the owner to decide
+## Decided by the owner (2026-12-26)
+
+| | |
+| --- | --- |
+| Where | In an LXC that is there already, not one of its own |
+| Domain | Under `rossi.nz` for now. If the browser gets another name, the old address leads to the new one. Passkeys are bound to the domain, so those would have to be added again |
+| Who can sign up | Everyone, from the first day |
+| Licence of the server | GPL-3.0, like the rest |
+
+## Still to decide
 
 | | Recommendation |
 | --- | --- |
-| Domain | `sync.` in front of the browser's own domain once it has a name. Passkeys are bound to it for good, so not a temporary one |
-| Who can sign up | Invitation first (`invite:`), open after a few months and an outside look at the design |
 | Limits | 100 MiB, 200,000 records, 90 days of history |
 | Password | At least 12 characters, and a meter. The optional second secret later |
 | Accounts nobody uses | Delete after 2 years, with an email 30 days before. Not built |
-| Licence of the server | AGPL-3.0, so that whoever runs a changed one shows the changes. `sync-core` stays GPL-3.0 like the browser, and the two may be combined. Until decided it is GPL-3.0 like the rest |
 | Email | The service that already sends for the other sites |
 | Passkeys in the app | Wait until there is a paid Apple account for other reasons |

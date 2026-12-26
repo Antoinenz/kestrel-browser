@@ -12,7 +12,7 @@ Helium's interface on Safari's engine: calm, compact and quick, with WebKit's ef
 4. **Familiar, well-placed UI.** Tab strip and omnibox where Chromium users expect them. Sensible menu bar.
 5. **Profiles that behave.** Isolated cookies/storage per profile, simple to create and switch.
 6. **Stay efficient.** Keep WebKit's RAM and battery advantage. Do not add background work that erodes it.
-7. **DuckDuckGo search done well.** It is the default engine, with live suggestions and `!bangs`. Local history shows at once and never waits for the network. Suggestions are off in private windows, and there is a setting to turn them off everywhere.
+7. **DuckDuckGo search done well.** It is the default engine among several, with live suggestions and `!bangs`. Local history shows at once and never waits for the network. Suggestions are off in private windows, and there is a setting to turn them off everywhere.
 8. **Polish over breadth.** Pixel-correct, no glitches, text correctly centred. A smaller feature set done cleanly beats a long list done badly (see Orion feedback below).
 
 ## Non-goals (v1)
