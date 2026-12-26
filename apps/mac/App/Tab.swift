@@ -218,6 +218,7 @@ final class Tab: NSObject {
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
         webView?.removeFromSuperview()
+        webView?.end()
         webView = nil
         isReady = false
         owner?.tabChanged(self)

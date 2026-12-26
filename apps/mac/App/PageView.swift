@@ -74,3 +74,11 @@ final class PageView: WKWebView {
         return words?.isEmpty == false ? words : nil
     }
 }
+
+extension WKWebView {
+    /// Lets go of the page for good. A hidden page may never answer what it was asked, such as to wait until it has
+    /// painted, and whoever waits for the answer, or for the page to load, keeps it in memory. This answers everything.
+    func end() {
+        if responds(to: Selector(("_close"))) { perform(Selector(("_close"))) }
+    }
+}

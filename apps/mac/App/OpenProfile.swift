@@ -72,8 +72,10 @@ final class OpenProfile {
     /// Gives its memory back when there is little left. The next new page makes another.
     func dropSpare() {
         refill?.cancel()
+        spare?.end()
         spare = nil
     }
+    isolated deinit { dropSpare() }
 
     private func refillSpare(after delay: Duration) {
         refill?.cancel()
