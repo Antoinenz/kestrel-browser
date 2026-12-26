@@ -3,11 +3,12 @@
 mod import;
 mod report;
 mod storage;
+mod sync;
 
 use browser_core::{
     StoreError, address, bangs,
     disk::Disk,
-    history::History,
+    history::{self, History},
     omnibox,
     search::{self, Engine},
     sleep,
@@ -224,7 +225,7 @@ impl Core {
             pages.extend(marks.suggest(text, limit - visited, now));
         }
         let marks = self.marks();
-        let page = |(i, p): (usize, browser_core::history::Page)| Page {
+        let page = |(i, p): (usize, history::Page)| Page {
             is_bookmark: marks.iter().any(|b| b.url == p.url),
             last_visit: if i < visited { p.last_visit } else { 0 },
             url: p.url,
@@ -241,12 +242,7 @@ impl Core {
             let mut marks = History::default();
             for b in self.marks().iter() {
                 // A bookmark says as much as a second visit.
-                let page = browser_core::history::Page {
-                    url: b.url.clone(),
-                    title: b.title.clone(),
-                    visits: 2,
-                    last_visit: b.added,
-                };
+                let page = history::Page { url: b.url.clone(), title: b.title.clone(), visits: 2, last_visit: b.added };
                 marks.add(page);
             }
             marks.complete(text, now)
@@ -383,6 +379,29 @@ impl Core {
             Ok(())
         });
         Self { history, bookmarks: Mutex::new(bookmarks), kept: Some((disk, profile)) }
+    }
+
+    /// What other devices have changed, and is on disk already. What was changed here in this moment stays.
+    fn take(&self, marks: &[(Option<Bookmark>, Option<Bookmark>)], pages: &[(String, Option<history::Page>)]) {
+        // A little at a time, so that nobody waits who is typing an address.
+        let (gone, here): (Vec<_>, Vec<_>) = pages.iter().cloned().partition(|(_, page)| page.is_none());
+        for part in here.chunks(1000) {
+            self.history().take(part.to_vec());
+        }
+        if !gone.is_empty() {
+            self.history().take(gone);
+        }
+        let mut all = self.marks();
+        for (before, after) in marks {
+            let Some(name) = before.as_ref().or(after.as_ref()) else { continue };
+            let place = all.iter().position(|b| (&b.url, &b.folder) == (&name.url, &name.folder));
+            if place.map(|i| &all[i]) != before.as_ref() {
+                continue;
+            }
+            place.map(|i| all.remove(i));
+            all.extend(after.clone());
+        }
+        in_order(&mut all);
     }
 
     /// Does it on disk, for this profile, in the background.

@@ -146,6 +146,11 @@ impl Engine {
         &mut self.client
     }
 
+    /// After `forget`.
+    pub fn start_over(&mut self) {
+        self.quiet = None;
+    }
+
     pub fn keys(&self) -> &Keys {
         &self.keys
     }

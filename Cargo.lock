@@ -368,9 +368,13 @@ name = "browser-ffi"
 version = "0.0.0"
 dependencies = [
  "browser-core",
+ "browser-sync",
  "data-encoding",
+ "serde",
  "serde_json",
  "sync-core",
+ "sync-server",
+ "tokio",
  "uniffi",
 ]
 

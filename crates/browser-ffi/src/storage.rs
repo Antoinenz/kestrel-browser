@@ -9,7 +9,7 @@ use browser_core::{
 };
 use std::{
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
 };
 
 #[derive(Debug, uniffi::Error)]
@@ -72,8 +72,12 @@ pub struct SavedTab {
 #[derive(uniffi::Object)]
 pub struct Storage {
     reader: Mutex<Store>,
-    disk: Arc<Disk>,
+    pub(crate) disk: Arc<Disk>,
+    /// Those in use, by profile, for what comes from other devices.
+    pub(crate) cores: Cores,
 }
+
+pub(crate) type Cores = Arc<Mutex<Vec<(i64, Weak<Core>)>>>;
 
 #[uniffi::export]
 impl Storage {
@@ -82,7 +86,7 @@ impl Storage {
         let path = Path::new(path);
         // The first one creates the file, so the second finds it complete.
         let disk = Disk::new(Store::open(path)?);
-        Ok(Self { reader: Mutex::new(Store::open(path)?), disk: Arc::new(disk) })
+        Ok(Self { reader: Mutex::new(Store::open(path)?), disk: Arc::new(disk), cores: Cores::default() })
     }
 
     pub fn profiles(&self) -> Result<Vec<Profile>, StorageError> {
@@ -114,7 +118,11 @@ impl Storage {
     /// The address bar, history and bookmarks of a profile. Its stored history arrives a moment later.
     pub fn core(&self, profile: i64) -> Arc<Core> {
         let bookmarks = self.reader().bookmarks(profile).unwrap_or_default();
-        Arc::new(Core::stored(Arc::clone(&self.disk), profile, bookmarks))
+        let core = Arc::new(Core::stored(Arc::clone(&self.disk), profile, bookmarks));
+        let mut cores = self.cores.lock().unwrap_or_else(PoisonError::into_inner);
+        cores.retain(|(_, core)| core.strong_count() > 0);
+        cores.push((profile, Arc::downgrade(&core)));
+        core
     }
 
     pub fn windows(&self) -> Result<Vec<SavedWindow>, StorageError> {
