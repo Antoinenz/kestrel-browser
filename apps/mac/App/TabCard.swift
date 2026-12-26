@@ -107,7 +107,11 @@ final class TabCard: NSView {
         guard tab.webView != nil else { return "" }
         var facts: [String] = []
         if tab.saved != nil { facts.append(String(localized: "Waking up")) } else if tab.isLoading { facts.append(String(localized: "Loading…")) }
-        if tab.playsSound { facts.append(String(localized: "Playing sound")) }
+        switch tab.sound {
+        case .none: break
+        case .playing: facts.append(String(localized: "Playing sound"))
+        case .muted: facts.append(String(localized: "Muted"))
+        }
         let megabytes = tab.megabytes
         if megabytes > 0 {
             let memory = (Int64(megabytes) * 1_048_576).formatted(.byteCount(style: .memory))

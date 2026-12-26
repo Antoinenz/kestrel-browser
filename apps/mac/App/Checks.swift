@@ -1549,6 +1549,10 @@ final class Checks {
         await picture(window, "85-card-dark")
         rest(on: other)
         expect(isUp() && card.tab === other && card.address.stringValue.hasSuffix("/other"), "the next tab does not have to be waited for")
+        window.mute(article, true)
+        rest(on: article)
+        expect(card.facts.stringValue.hasPrefix("Muted"), "it says that a tab is muted: \(card.facts.stringValue)")
+        window.mute(article, false)
         strip.pointer = { nil }
         for _ in 0..<8 { strip.pointerMoved(); await see.rest(0.02) }
         expect(!isUp(), "it goes when the pointer is on no tab, also while that moves")

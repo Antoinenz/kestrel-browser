@@ -232,11 +232,6 @@ final class Tab: NSObject {
         return await isPlaying(view) ? "playing" : nil
     }
 
-    var playsSound: Bool {
-        guard let webView, webView.responds(to: Selector(("_isPlayingAudio"))) else { return false }
-        return webView.value(forKey: "_isPlayingAudio") as? Bool == true
-    }
-
     /// The public question answers "playing" for paused sound and muted video too (macOS 27), so it is only the fallback.
     private func isPlaying(_ view: WKWebView) async -> Bool {
         let exact = ["_isPlayingAudio", "_isPictureInPictureActive"].filter { view.responds(to: Selector($0)) }
