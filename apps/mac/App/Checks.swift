@@ -33,6 +33,9 @@ final class Checks {
             case "--check-loading": await checks.loading()
             case "--check-card": await checks.tabCard()
             case "--check-servers": await checks.servers()
+            case "--check-buttons": await checks.buttonMenus()
+            case "--check-tabs": await checks.tabMenus()
+            case "--check-sound": await checks.sound()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -379,13 +382,14 @@ final class Checks {
 
         // A right click
         if let (_, page) = await rightClick(on: ".b") {
-            expect(Set(["New Private Window", "Extensions…", "Settings…"]).isSubset(of: names(page)), "a right click on a page shows the browser's items")
-            expect(names(page).last == "Inspect Element", "and WebKit's own at the end")
+            expect(Set(["Bookmark This Page", "View Page Source", "Inspect Element"]).isSubset(of: names(page)), "a right click on a page shows the browser's items and WebKit's")
         } else { expect(false, "a right click opens a menu") }
         if let (other, link) = await rightClick(on: "#blank") {
             choose("Open Link in New Tab", in: link)
             await until("a link opens in a new tab behind this one") { other.tabs.count == 2 && other.tabs[1].title == "Other" && other.selected === other.tabs[0] }
-            expect(names(link).suffix(2).first.map { !$0.isEmpty } ?? false && link.items.contains { $0.submenu?.items.contains { $0.title == "Settings…" } == true }, "a link's menu has the browser's items in a submenu")
+            let rest = link.items.last?.submenu ?? NSMenu()
+            rest.delegate?.menuNeedsUpdate?(rest)
+            expect(names(rest).contains("Settings…"), "a link's menu has the browser's items in a submenu")
         } else { expect(false, "a right click on a link opens a menu") }
         if let (_, file) = await rightClick(on: "#file") {
             choose("Download Linked File", in: file)
@@ -1866,12 +1870,398 @@ final class Checks {
             try? image.representation(using: .png, properties: [:])?.write(to: URL(filePath: to).appending(path: name + ".png"))
         }
     }
+
+    // MARK: Right clicks
+
+    // None of these menus is opened, because an open one waits for the user.
+
+    private func item(_ title: String, _ menu: NSMenu) -> NSMenuItem? { menu.items.first { $0.title == title } }
+    /// What cannot be chosen.
+    private func off(_ menu: NSMenu) -> [String] {
+        menu.update()
+        return menu.items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map(\.title)
+    }
+    private func timed<T>(_ what: String, _ run: () -> T) -> T {
+        let start = CACurrentMediaTime(), result = run()
+        print(String(format: "       %@: %.2f ms", what, (CACurrentMediaTime() - start) * 1000))
+        return result
+    }
+    private func load(_ path: String, _ title: String, in window: BrowserWindow) async {
+        window.go(to: site.appending(path: path))
+        await until("\(title) loads") { window.selected!.title == title && !window.selected!.isLoading }
+    }
+    /// A window for right clicks, and a clipboard that is not the user's.
+    private func windowForClicks() -> (BrowserWindow, NSPasteboard) {
+        AppDelegate.shared!.useForChecks(session)
+        BrowserWindow.clipboard = NSPasteboard.withUniqueName()
+        let window = session.newWindow()
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        return (window, BrowserWindow.clipboard)
+    }
+
+    /// Back, forward, reload, the address field and the page.
+    private func buttonMenus() async {
+        defer { try? FileManager.default.removeItem(at: folder); BrowserWindow.clipboard.releaseGlobally() }
+        let (window, board) = windowForClicks()
+        TestSite.files["/kept.js"] = Data("1".utf8)
+        TestSite.files["/cached"] = Data("<title>Cached</title><script src=/kept.js></script>Cached".utf8)
+        // Back and forward
+        await load("article", "Article", in: window)
+        await load("other", "Other", in: window)
+        await load("app", "App", in: window)
+        let tab = window.selected!
+        let past = timed("the menu of the back button") { window.travelMenu(isBack: true) }
+        expect(names(past) == ["Other", "Article", "-", "Show Full History"], "the back button lists the pages before, the nearest first \(names(past))")
+        choose("Article", in: past)
+        await until("choosing one goes there") { tab.title == "Article" && !tab.isLoading }
+        expect(names(window.travelMenu(isBack: false)) == ["Other", "App", "-", "Show Full History"], "and the forward button those after \(names(window.travelMenu(isBack: false)))")
+        window.go(to: tab.pagesAfter[1], inNewTab: true)
+        await until("with Command in a new tab") { window.tabs.count == 2 && window.tabs[1].title == "App" && window.selected === tab }
+        window.close(window.tabs[1])
+
+        let buttons = Seen.views(window.root!).compactMap { $0 as? HoldButton }, back = buttons[0], forward = buttons[1], reload = buttons[2]
+        var shown: NSMenu?
+        for button in buttons { button.show = { shown = $0 } }
+        func press(_ type: NSEvent.EventType, _ button: NSView, beside: CGFloat = 0, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: button.convert(NSPoint(x: button.bounds.midX + beside, y: button.bounds.midY), to: nil), modifierFlags: flags,
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        NSApp.postEvent(press(.leftMouseUp, forward), atStart: true)
+        timed("a click on the forward button") { forward.mouseDown(with: press(.leftMouseDown, forward)) }
+        await until("a click goes one page") { tab.title == "Other" && !tab.isLoading && shown == nil }
+        NSApp.postEvent(press(.leftMouseUp, back, .command), atStart: true)
+        back.mouseDown(with: press(.leftMouseDown, back, .command))
+        await until("a click with Command opens it in a new tab") { window.tabs.count == 2 && window.tabs[1].title == "Article" && tab.title == "Other" }
+        window.close(window.tabs[1])
+        NSApp.postEvent(press(.leftMouseUp, back, beside: 200), atStart: true)
+        back.mouseDown(with: press(.leftMouseDown, back))
+        expect(shown == nil && tab.title == "Other", "letting go beside the button does nothing")
+        let start = CACurrentMediaTime()
+        back.mouseDown(with: press(.leftMouseDown, back))
+        expect(shown.map { names($0).first == "Article" } == true && !back.isHighlighted, String(format: "holding it for %.2f s opens the menu", CACurrentMediaTime() - start))
+        shown = nil
+        reload.rightMouseDown(with: press(.rightMouseDown, reload))
+        expect(shown.map(names) == ["Reload", "Reload Without Cache", "Empty Cache and Reload"], "a right click does so at once \(shown.map(names) ?? [])")
+        back.isOpen = true
+        await picture(window, "80-back-pressed")
+        back.isOpen = false
+        window.go(to: URL(string: "http://127.0.0.1:9/")!)
+        await until("a page that cannot be opened") { if case .failed = tab.trouble { true } else { false } }
+        expect(names(window.travelMenu(isBack: true)).prefix(2) == ["Other", "Article"], "the page behind the message comes first")
+        choose("Other", in: window.travelMenu(isBack: true))
+        expect(tab.trouble == nil && tab.title == "Other", "and shows again")
+        _ = await js(tab, "for (let i = 0; i < 20; i++) history.pushState(null, '', '/other?' + i)")
+        await until("no more than 15 are listed") { window.travelMenu(isBack: true).items.count == 17 }
+
+        // Reload
+        await load("cached", "Cached", in: window)
+        _ = await js(tab, "document.cookie = 'a=1; max-age=9999'; localStorage.b = 2; await (await caches.open('c')).put('/d', new Response('e'))")
+        func asked() -> Int { TestSite.asked["/kept.js"] ?? 0 }
+        func fresh(_ run: () -> Void) async {
+            _ = await js(tab, "window.old = 1")
+            run()
+            await until("the page loads again") { await js(tab, "return window.old ?? 0") as? Int == 0 && !tab.isLoading }
+        }
+        let first = asked()
+        await fresh { choose("Reload", in: window.reloadMenu()) }
+        expect(asked() == first, "Reload uses the copies it has (\(asked()))")
+        await fresh { choose("Reload Without Cache", in: window.reloadMenu()) }
+        expect(asked() == first + 1, "Reload Without Cache does not (\(asked()))")
+        expect(await js(tab, "return (await caches.keys()).length") as? Int == 1, "but leaves them")
+        let types: Set = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
+        func records() async -> [String] { await window.profile.store.dataRecords(ofTypes: types).map { "\($0.displayName) \($0.dataTypes.count)" } }
+        print("       copies:", await records())
+        let clear = CACurrentMediaTime()
+        await window.profile.deleteCopies(of: site.host()!)
+        print(String(format: "       deleting them took %.0f ms, left:", (CACurrentMediaTime() - clear) * 1000), await records())
+        await fresh { choose("Empty Cache and Reload", in: window.reloadMenu()) }
+        expect(await js(tab, "return (await caches.keys()).length") as? Int == 0, "Empty Cache and Reload deletes them")
+        expect(await js(tab, "return document.cookie + localStorage.b") as? String == "a=12", "and leaves cookies and storage")
+
+        // The address field
+        let field = window.omnibox.field
+        func addressMenu(_ text: String?) -> NSMenu? {
+            board.clearContents()
+            if let text { board.setString(text, forType: .string) }
+            window.openLocation(nil)
+            return field.currentEditor()?.menu(for: press(.rightMouseDown, field))
+        }
+        let plain = addressMenu(nil).map(names) ?? []
+        print("      ", plain.joined(separator: " | "))
+        expect(plain.contains("Paste") && plain.contains("Always Show Full Addresses") && !plain.contains { $0.contains("“") }, "its menu is the system's, and more")
+        let long = addressMenu("Common kestrels are\nbirds of prey that can stand still in the air") ?? NSMenu()
+        expect(names(long).contains("Paste and Search for “Common kestrels are birds of prey that…”"), "words can be searched for \(names(long).filter { $0.hasPrefix("Paste") })")
+        let address = site.appending(path: "slow").absoluteString
+        let go = addressMenu(address) ?? NSMenu()
+        expect(names(go).firstIndex(of: "Paste and Go to “\(address)”") == names(go).firstIndex(of: "Paste").map { $0 + 1 }, "and addresses opened")
+        choose("Paste and Go to “\(address)”", in: go)
+        await until("which goes there") { window.selected?.url?.path() == "/slow" && window.selected?.isLoading == false }
+        expect(!window.omnibox.isEditing, "and leaves the field")
+
+        // The page
+        guard let (over, page) = await rightClick(on: ".b") else { return expect(false, "a right click opens a menu") }
+        over.window.setContentSize(NSSize(width: 1240, height: 820))
+        expect(names(page) == ["Reload", "-", "Bookmark This Page", "Save Page As…", "Print…", "-", "View Page Source", "Inspect Element", "-", Bundle.main.infoDictionary!["CFBundleName"] as! String], "the menu of the page is short")
+        let rest = page.items.last!.submenu!
+        expect(rest.items.isEmpty, "the rest is not made")
+        timed("the rest") { rest.delegate?.menuNeedsUpdate?(rest) }
+        expect(names(rest).contains("Downloads") && names(rest).contains("Settings…") && dead(rest).isEmpty, "before it is needed")
+        let shows = over.selected!, before = TestSite.asked["/article"]
+        _ = await js(shows, "document.body.textContent = 'changed'")
+        choose("View Page Source", in: page)
+        await until("the source opens beside it") { over.tabs.count == 2 && over.selected === over.tabs[1] && over.selected?.isLoading == false && over.selected?.webView?.url != nil }
+        let source = over.selected!, text = await js(source, "return document.body.innerText") as? String ?? ""
+        expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == TestSite.pages["/article"], "as it was sent, \(text.count) letters")
+        expect(TestSite.asked["/article"] == before && source.title == "Source of Article", "without asking the site again")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await picture(over, "83-source")
+        NSApp.appearance = nil
+        over.select(shows)
+        await over.sleep([source])
+        over.select(source)
+        await until("it comes back after sleeping") { source.isReady }
+        expect((await js(source, "return document.body.innerText") as? String)?.count == text.count, "with its text")
+        expect({ let menu = NSMenu([Command.source.item(for: over)]); return off(menu) }() == ["View Page Source"], "a source has none itself")
+        over.duplicate(source)
+        await until("it can be duplicated") { over.tabs.count == 3 && over.selected?.isLoading == false && over.selected?.title == "Source of Article" }
+        over.go(to: URL(string: "view-source:https://a.example/")!)
+        await until("another address shows nothing") { if case .failed = over.selected?.trouble { true } else { false } }
+        over.window.close()
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// The tabs, one of them on its way to another window, and an empty place in the strip.
+    private func tabMenus() async {
+        defer { try? FileManager.default.removeItem(at: folder); BrowserWindow.clipboard.releaseGlobally() }
+        let (window, board) = windowForClicks()
+        // One tab
+        expect(["Move Tab to New Window", "Copy Link", "Reload", "Duplicate", "Mute Tab", "Mute Site", "Sleep Tab", "Sleep Other Tabs", "Close Other Tabs", "Close Tabs to the Left", "Close Tabs to the Right"]
+            == off(window.menu(for: window.selected!)), "an empty tab alone can do little \(off(window.menu(for: window.selected!)))")
+        expect(off(window.stripMenu()) == ["Reopen Closed Tab", "Bookmark All Tabs…"], "and so can the strip \(off(window.stripMenu()))")
+
+        await load("article", "Article", in: window)
+        let tab = window.selected!
+
+        // Tabs
+        func open(_ count: Int) async {
+            for i in 0..<count { window.open(URLRequest(url: site.appending(path: "other").appending(queryItems: [.init(name: "n", value: "\(i)")])), from: nil, select: false) }
+            await until("\(count) more tabs load") { window.tabs.allSatisfy { !$0.isLoading } }
+        }
+        await open(4)
+        let four = Array(window.tabs[1...])
+        window.pin(four[0], true)
+        let menu = timed("the menu of a tab") { window.menu(for: four[1]) }
+        print("      ", names(menu).joined(separator: " | "))
+        expect(window.tabs.map(\.id) == [four[0], tab, four[1], four[2], four[3]].map(\.id), "a pinned tab and four others")
+        expect(off(menu).isEmpty && dead(menu).isEmpty, "in the middle everything can be chosen \(off(menu))")
+        expect(off(window.menu(for: tab)) == ["Close Tabs to the Left"] && off(window.menu(for: four[3])) == ["Close Tabs to the Right"], "at the ends all but one")
+        choose("New Tab to the Right", in: window.menu(for: tab))
+        expect(window.tabs[2] === window.selected && window.selected?.url == nil && window.window.firstResponder === window.omnibox.field.currentEditor(), "a new tab opens beside it, ready for typing")
+        window.close(window.selected!)
+        choose("Copy Link", in: menu)
+        expect(board.string(forType: .string) == four[1].url?.absoluteString, "its link is copied")
+        choose("Pin Tab", in: menu)
+        expect(four[1].isPinned && item("Unpin Tab", window.menu(for: four[1])) != nil, "it can be pinned")
+        window.pin(four[1], false)
+        window.move(tab, to: 1)
+        choose("Duplicate", in: menu)
+        expect(window.tabs.count == 6 && window.selected === window.tabs[3] && window.selected!.isLoading, "and duplicated")
+        window.close(window.selected!)
+        window.select(tab)
+        choose("Sleep Other Tabs", in: window.menu(for: tab))
+        await until("the others sleep") { four.allSatisfy(\.isAsleep) }
+        expect(off(window.menu(for: tab)).contains("Sleep Other Tabs"), "which can be done once")
+        choose("Reload", in: window.menu(for: four[2]))
+        await until("one that sleeps is loaded with Reload") { four[2].isReady && window.selected === tab }
+
+        window.select(four[2])
+        let order = window.tabs.map(\.id)
+        choose("Close Tabs to the Right", in: window.menu(for: tab))
+        expect(window.tabs.map(\.id) == [four[0], tab].map(\.id) && window.selected === tab, "those to the right close")
+        expect(four[3].webView == nil, "without waking one on the way")
+        for _ in 0..<3 { choose("Reopen Closed Tab", in: window.stripMenu()) }
+        expect(window.tabs.map(\.id) == order, "and come back one by one \(window.tabs.map(\.id)) \(order)")
+        choose("Close Tabs to the Left", in: window.menu(for: four[3]))
+        expect(window.tabs.count == 2 && window.tabs[0] === four[0], "those to the left close, but not the pinned one")
+        for _ in 0..<3 { window.reopenTab(nil) }
+        choose("Close Other Tabs", in: window.menu(for: four[1]))
+        expect(window.tabs.map(\.id) == [four[0], four[1]].map(\.id), "all others close")
+        for _ in 0..<3 { window.reopenTab(nil) }
+        expect(window.tabs.map(\.id) == order, "and are all back \(window.tabs.map(\.id))")
+        UserDefaults.standard.register(defaults: ["tabsAtSide": true])
+        session.followSettings()
+        expect(["New Tab Below", "Close Tabs Above", "Close Tabs Below"].allSatisfy(names(window.menu(for: tab)).contains), "at the side the words fit")
+        expect({ let menu = window.stripMenu(); menu.update(); return item("Show Tabs at the Side", menu)?.state == .on }(), "where the strip's menu has a check mark")
+        UserDefaults.standard.register(defaults: ["tabsAtSide": false])
+        session.followSettings()
+
+        // To a window of its own
+        window.select(tab)
+        _ = await js(tab, "window.old = 7")
+        _ = await js(tab, Self.hum)
+        await until("it plays") { tab.sound == .playing }
+        let process = tab.process, view = tab.webView
+        choose("Move Tab to New Window", in: window.menu(for: tab))
+        let other = session.windows[1]
+        expect(other.tabs.map(\.id) == [tab.id] && !window.tabs.contains(tab) && tab.owner === other && other.selected === tab, "a tab moves to a window of its own")
+        expect(tab.webView === view && view?.window === other.window && tab.process == process, "with the same web view")
+        // Longer than it takes to put a closed tab to sleep, which this one was a moment ago.
+        try? await Task.sleep(for: .seconds(1))
+        expect(await js(tab, "return window.old") as? Int == 7 && tab.sound == .playing && view?.window === other.window, "the page goes on as it was, with its sound")
+        await picture(other, "81-moved")
+        expect(off(other.menu(for: tab)).contains("Move Tab to New Window"), "alone there, it cannot move again")
+        expect(!window.closedTabs.contains(tab) && (window.reopenTab(nil), window.tabs.contains(tab)).1 == false, "and does not count as closed")
+        _ = await js(tab, "window.c.close()")
+        await window.sleep([four[2]])
+        let quiet = window.moveToNewWindow(four[2])!
+        await until("one that sleeps wakes there") { four[2].isReady && quiet.selected === four[2] }
+        session.storage.flush()
+        let kept = try! session.storage.windows()
+        expect(kept.count == 3 && kept.flatMap(\.tabs).count(where: { $0.id == tab.id }) == 1 && kept.last?.tabs.first?.id == four[2].id, "so it is on disk \(kept.map { $0.tabs.map(\.id) })")
+        expect(session.storage.state(tab: four[2].id) != nil && session.storage.takeError() == nil, "with what brings its page back")
+        quiet.window.close()
+        other.window.close()
+        let hidden = session.newWindow(isPrivate: true)
+        hidden.open(URLRequest(url: site.appending(path: "other")), from: nil, select: true)
+        let apart = hidden.moveToNewWindow(hidden.selected!)!
+        expect(apart.profile === hidden.profile && apart.profile.id == nil, "a private tab stays private")
+        apart.window.close()
+        hidden.window.close()
+
+        // An empty place in the strip
+        let strip = window.stripMenu()
+        print("      ", names(strip).joined(separator: " | "))
+        expect(dead(strip).isEmpty && off(strip).isEmpty, "every item of the strip can be chosen \(off(strip))")
+        choose("Bookmark All Tabs…", in: strip)
+        await until("it asks for a name") { window.window.attachedSheet != nil }
+        if let sheet = window.window.attachedSheet {
+            await picture(sheet, "82-bookmark-all")
+            Seen.views(sheet.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }?.stringValue = "Birds"
+            sheet.defaultButtonCell?.performClick(nil)
+        }
+        let core = window.profile.core
+        await until("all tabs are in a folder, in their order") { core.bookmarks().map(\.url) == window.tabs.compactMap { $0.url?.absoluteString } && core.bookmarks().allSatisfy { $0.folder == "Birds" } }
+        choose("Bookmark All Tabs…", in: strip)
+        await until("it asks again") { window.window.attachedSheet != nil }
+        if let sheet = window.window.attachedSheet {
+            Seen.views(sheet.contentView!).compactMap { $0 as? NSTextField }.first { $0.isEditable }?.stringValue = "Birds"
+            sheet.defaultButtonCell?.performClick(nil)
+        }
+        await until("the same name gives another folder") { Shelf(core.bookmarks()).folders.map(\.name) == ["Birds", "Birds 2"] }
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// Sound that nobody hears, at a ten-thousandth of the volume.
+    private static let hum = "const c = new AudioContext(), o = c.createOscillator(), g = c.createGain(); g.gain.value = 0.0001; o.connect(g).connect(c.destination); o.start(); c.resume(); window.c = c"
+
+    private func sound() async {
+        defer { try? FileManager.default.removeItem(at: folder); BrowserWindow.clipboard.releaseGlobally() }
+        let (window, _) = windowForClicks()
+        await load("other", "Other", in: window)
+        let pinned = window.selected!
+        window.pin(pinned, true)
+        let tab = window.open(URLRequest(url: self.site.appending(path: "article")), from: nil, select: false)
+        for path in ["other", "app"] { window.open(URLRequest(url: self.site.appending(path: path)), from: nil, select: false) }
+        let see = Seen(window: window), site = pinned.url!.host()!
+        func state(_ tab: Tab) -> Int { tab.webView?.value(forKey: "_mediaMutedState") as? Int ?? -1 }
+        func speaker(_ tab: Tab) -> StripButton? { see.item(tab).speaker }
+        _ = await js(pinned, Self.hum)
+        await until("a pinned tab that plays has a speaker") { speaker(pinned) != nil }
+        window.select(tab)
+        await until("the tabs load") { window.tabs.allSatisfy { !$0.isLoading } }
+        see.settle()
+        expect(Tab.canMute && tab.sound == .none && speaker(tab) == nil, "a quiet tab has no speaker, not even a hidden one")
+        _ = await js(tab, Self.hum)
+        await until("a tab that plays has one") { speaker(tab)?.toolTip == "Mute Tab" }
+        see.settle()
+        let button = speaker(tab)!, item = see.item(tab)
+        expect(!button.frame.intersects(item.closeButton.frame) && item.bounds.contains(button.frame), "beside the close button \(button.frame) \(item.closeButton.frame)")
+        expect(item.hitTest(item.convert(NSPoint(x: button.frame.midX, y: button.frame.midY), to: item.superview)) === button, "it can be clicked")
+        let tile = see.item(pinned), mark = speaker(pinned)!
+        expect(tile.hitTest(tile.convert(NSPoint(x: mark.frame.midX, y: mark.frame.midY), to: tile.superview)) === tile, "but on a pinned tab only the tab can")
+        // As in the window that is in front.
+        see.strip.isDim = false
+        await picture(window, "85-sound")
+        button.performClick(nil)
+        expect(tab.isMuted && state(tab) == 1 && button.toolTip == "Unmute Tab" && window.selected === tab, "a click mutes the tab")
+        choose("Mute Tab", in: window.menu(for: pinned))
+        expect(pinned.isSilent, "so does the menu")
+        for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            NSApp.appearance = NSAppearance(named: look)
+            await picture(window, "86-muted-\(name)")
+        }
+        UserDefaults.standard.register(defaults: ["tabsAtSide": true])
+        session.followSettings()
+        await picture(window, "87-muted-side")
+        UserDefaults.standard.register(defaults: ["tabsAtSide": false])
+        session.followSettings()
+        NSApp.appearance = nil
+        tab.webView?.load(URLRequest(url: self.site.appending(path: "article")))
+        await until("another page in it is muted, too") { tab.title == "Article" && !tab.isLoading && state(tab) == 1 && tab.sound == .muted }
+        choose("Unmute Tab", in: window.menu(for: tab))
+        choose("Unmute Tab", in: window.menu(for: pinned))
+        expect(state(tab) == 0 && state(pinned) == 0, "until it is turned on again")
+
+        choose("Mute Site", in: window.menu(for: tab))
+        expect(state(tab) == 1 && state(pinned) == 1 && window.profile.mutedSites == [site], "a whole site can be muted")
+        let new = window.open(URLRequest(url: self.site.appending(path: "other")), from: nil, select: false)
+        await until("its later tabs are, too") { new.title == "Other" && state(new) == 1 }
+        window.close(new)
+        expect(window.menu(for: tab).items.contains { $0.title == "Mute Tab" && !$0.isEnabled }, "then there is nothing to mute in the tab")
+        let apart = session.newWindow(isPrivate: true)
+        apart.go(to: self.site.appending(path: "other"))
+        await until("another profile can still be heard") { apart.selected?.title == "Other" && state(apart.selected!) == 0 }
+        apart.window.close()
+        await window.sleep([pinned])
+        window.select(pinned)
+        await until("a tab that wakes is still muted") { pinned.isReady && state(pinned) == 1 }
+        window.select(tab)
+        speaker(tab)?.performClick(nil)
+        expect(window.profile.mutedSites.isEmpty && state(tab) == 0 && state(pinned) == 0, "a click on the speaker unmutes the site")
+        see.settle()
+        await until("and the signs are gone") { speaker(tab) == nil && speaker(pinned) == nil }
+        if speaker(tab) == nil { expect(see.item(tab).subviews.count == 3, "with everything that belonged to them") }
+        await extensionMenus()
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// What extensions add, and what they are told.
+    private func extensionMenus() async {
+        let path = folder.appending(path: "Menus")
+        try! FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
+        for (name, text) in Self.sample {
+            let text = text.replacing("\"tabs\", ", with: "\"tabs\", \"contextMenus\", ").replacing("'onUpdated'", with: "'onUpdated', 'onAttached', 'onDetached'")
+            let more = "\nbrowser.contextMenus.create({id: 'block', title: 'Block Element…', contexts: ['page']}); browser.contextMenus.create({id: 'keep', title: 'Keep Tab', contexts: ['tab']})"
+                + "\nbrowser.contextMenus.onClicked.addListener((i, t) => events.push(i.menuItemId + t?.index))\ndoes.where = async () => (await browser.tabs.query({})).map(t => [t.windowId, t.index, t.audible, t.mutedInfo?.muted])"
+            try! Data((name == "background.js" ? text + more : text).utf8).write(to: path.appending(path: name))
+        }
+        let window = session.newWindow(), all = window.profile.extensions!
+        await all.add(path.path, name: "Checker")
+        window.go(to: site.appending(path: "article"))
+        let tab = window.selected!
+        await until("a page with the extension loads") { await js(tab, "return document.documentElement.dataset.seen") as? String == "yes" }
+        window.open(URLRequest(url: site.appending(path: "other")), from: tab, select: false)
+        await until("the tab's menu has its item") { names(window.menu(for: tab)).count { $0 == "Keep Tab" } == 1 }
+        choose("Keep Tab", in: window.menu(for: tab))
+        await until("which reaches it") { await ask(tab, "events").contains("keep0") }
+        window.mute(tab, true)
+        await until("it knows that the tab is muted") { await ask(tab, "where").contains("0,false,true]") }
+        window.mute(tab, false)
+        window.moveToNewWindow(tab)
+        await until("it is told that the tab moved") { let said = await ask(tab, "events"); return said.contains("onAttached") && said.contains("onDetached") && !said.contains("onRemoved") }
+        print("      ", await ask(tab, "where"), await ask(tab, "events"))
+        if let (_, page) = await rightClick(on: ".b") {
+            expect(names(page).count { $0.contains("Block Element") } == 1, "its item is in the page's menu once")
+        } else { expect(false, "a right click opens a menu") }
+    }
 }
 
 /// Pages served from inside the app, so results do not depend on the internet.
 private enum TestSite {
     /// More than pages, for the updates.
     static var files: [String: Data] = [:]
+    /// How often each was asked for.
+    static var asked: [String: Int] = [:]
     static let look = "<style>body{font:16px system-ui;margin:0 auto;max-width:900px;padding:20px} .b{height:160px;border-radius:12px;margin:20px 0}</style>"
     static func blocks(_ n: Int) -> String {
         (0..<n).map { "<h2>Part \($0)</h2><p>\(String(repeating: "Some words about part \($0). ", count: 25))</p><div class=b style='background:hsl(\($0 * 47 % 360) 70% 55%)'></div>" }.joined()
@@ -1903,8 +2293,9 @@ private enum TestSite {
                         return c.send(content: Data(head.utf8), completion: .contentProcessed { _ in c.cancel() })
                     }
                     let path = request.split(separator: " ").dropFirst().first?.split(separator: "?").first.map(String.init) ?? ""
+                    asked[path, default: 0] += 1
                     let body = pages[path].map { Data($0.utf8) } ?? files[path], extra = path == "/notes" ? "Content-Disposition: attachment; filename=notes.txt\r\n" : ""
-                    let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: \(path == "/kept.js" ? "max-age=9999" : "no-store")\r\nConnection: close\r\n\r\n"
                     let all = Data(head.utf8) + (body ?? Data())
                     guard path == "/slow" else { return c.send(content: all, completion: .contentProcessed { _ in c.cancel() }) }
                     // Half now, half later.
