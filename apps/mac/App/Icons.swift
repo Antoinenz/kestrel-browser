@@ -1,9 +1,11 @@
 import AppKit
+import BrowserCore
+import CryptoKit
 import WebKit
 
 /// The sites' small pictures, by host. Kept on disk too, so restored tabs have theirs before their page is loaded.
 final class Icons {
-    private let folder: URL?
+    let folder: URL?
     private var known: [String: NSImage] = [:]
     private var asked: Set<String> = []
 
@@ -34,10 +36,24 @@ final class Icons {
     }
     private var fetched: Set<String> = []
 
-    private func file(_ host: String) -> URL? { folder?.appending(path: host.replacing("/", with: "_") + ".png") }
+    private func file(_ host: String) -> URL? { folder.map { Self.file(host, in: $0) } }
+    private nonisolated static func file(_ host: String, in folder: URL) -> URL { folder.appending(path: host.replacing("/", with: "_") + ".png") }
+
+    /// Takes over those of Safari, for the sites that have none here yet. Slow, so not on the main thread.
+    nonisolated static func take(_ icons: [SiteIcon], from cache: URL, to folder: URL) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        DispatchQueue.concurrentPerform(iterations: icons.count) { i in
+            let icon = icons[i], file = file(icon.host, in: folder)
+            let name = Insecure.MD5.hash(data: Data(icon.id.utf8)).map { String(format: "%02X", $0) }.joined()
+            guard !FileManager.default.fileExists(atPath: file.path), let data = try? Data(contentsOf: cache.appending(path: name)), let small = shrink(data) else { return }
+            try? small.write(to: file, options: .atomic)
+        }
+    }
+    /// There are new ones on disk.
+    func lookAgain() { asked = [] }
 
     /// Sites send pictures of up to 512 points for a place of 16.
-    private static func shrink(_ data: Data) -> Data? {
+    private nonisolated static func shrink(_ data: Data) -> Data? {
         guard let image = NSImage(data: data), image.size.width > 0,
               let small = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }

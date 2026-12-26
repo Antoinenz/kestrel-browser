@@ -26,37 +26,105 @@ nonisolated struct OtherBrowser: Identifiable, Equatable, Sendable {
             return profiles.map { one in
                 OtherBrowser(kind: .browser, name: profiles.count > 1 && !one.name.isEmpty ? "\(name) – \(one.name)" : name, folder: one.folder, app: app)
             }
-        } + [OtherBrowser(kind: .safari, name: "Safari", folder: library.appending(path: "Safari").path, app: "com.apple.Safari")]
+        } + [OtherBrowser(kind: .safari, name: "Safari", folder: library.path, app: "com.apple.Safari")]
     }
 
-    /// Reads what is asked for and adds it. Only what is new counts.
-    @concurrent func bring(into core: Core, bookmarks: Bool, pages: Bool) async throws -> Imported {
+    /// What to bring over. Only Safari has the last two.
+    struct Wanted { var bookmarks = true, history = true, tabs = true, cookies = true }
+
+    /// Reads what is asked for and adds it. The windows and cookies are for the caller.
+    @concurrent func bring(_ wanted: Wanted, into core: Core, icons: URL?) async throws -> Arrived {
         switch kind {
-        case .file: return try core.importBookmarksFile(path: folder)
-        case .browser: return try core.importProfile(folder: folder, bookmarks: bookmarks, pages: pages)
-        case .safari:
-            // First, so that nothing has been added yet if it fails.
-            let marks = bookmarks ? try Self.safariBookmarks(URL(filePath: folder).appending(path: "Bookmarks.plist")) : []
-            var new = try core.importProfile(folder: folder, bookmarks: false, pages: pages)
-            new.bookmarks = core.importBookmarks(bookmarks: marks).bookmarks
-            return new
+        case .file: return Arrived(try core.importBookmarksFile(path: folder))
+        case .browser: return Arrived(try core.importProfile(folder: folder, bookmarks: wanted.bookmarks, pages: wanted.history))
+        case .safari: return try Self.bring(wanted, from: URL(filePath: folder), into: core, icons: icons)
         }
+    }
+
+    private static func bring(_ wanted: Wanted, from library: URL, into core: Core, icons: URL?) throws -> Arrived {
+        var new = Arrived()
+        /// What cannot be read is left out and named. Only without permission is it no use to go on.
+        func read<T>(_ part: Arrived.Part, _ get: () throws -> T) throws -> T? {
+            do { return try get() } catch ImportError.NotAllowed { throw ImportError.NotAllowed(message: "") } catch {
+                new.missed.append(part)
+                return nil
+            }
+        }
+        // Everything is read before anything is added.
+        var marks = wanted.bookmarks ? try read(.bookmarks) { try safariBookmarks(library.appending(path: "Safari/Bookmarks.plist")) } ?? [] : []
+        let groups = wanted.tabs ? try read(.tabs) { try safariTabs(library: library.path) } ?? [] : []
+        new.cookies = wanted.cookies ? try read(.cookies) { try safariCookies(library: library.path) } ?? [] : []
+        // There are no tab groups here yet.
+        for group in groups where !group.name.isEmpty {
+            let folder = Shelf.join(String(localized: "Tab Groups"), group.name.replacing("\n", with: " "))
+            marks += group.tabs.map { KeptPage(url: $0.url, title: $0.title, time: 0, folder: folder) }
+        }
+        new.windows = groups.filter(\.name.isEmpty)
+        if wanted.history, let pages = try read(.history, { try core.importProfile(folder: library.appending(path: "Safari").path, bookmarks: false, pages: true) }) { new.pages = Int(pages.pages) }
+        // Safari does not say when they were added. This keeps their order.
+        let start = Int64(Date.now.timeIntervalSince1970) - Int64(marks.count)
+        for i in marks.indices { marks[i].time = start + Int64(i) }
+        new.bookmarks = Int(core.importBookmarks(bookmarks: marks).bookmarks)
+        // Not worth a word if it fails: the sites are asked for theirs then.
+        if let icons, let found = try? safariIcons(library: library.path) { Icons.take(found, from: URL(filePath: safariIconFolder(library: library.path)), to: icons) }
+        return new
     }
 
     private static func safariBookmarks(_ file: URL) throws -> [KeptPage] {
         let data: Data
         do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return [] } catch CocoaError.fileReadNoPermission { throw ImportError.NotAllowed(message: "") }
-        var found: [(String, String)] = []
-        func collect(_ node: [String: Any]) {
-            // The reading list is no bookmark folder.
-            if node["Title"] as? String == "com.apple.ReadingList" { return }
-            if let url = node["URLString"] as? String { found.append((url, (node["URIDictionary"] as? [String: Any])?["title"] as? String ?? "")) }
-            for child in node["Children"] as? [[String: Any]] ?? [] { collect(child) }
+        var found: [KeptPage] = []
+        func collect(_ node: [String: Any], _ folder: String) {
+            if let url = node["URLString"] as? String {
+                found.append(KeptPage(url: url, title: (node["URIDictionary"] as? [String: Any])?["title"] as? String ?? "", time: 0, folder: folder))
+            }
+            for child in node["Children"] as? [[String: Any]] ?? [] {
+                // The favourites and the menu are no folders of the user.
+                let name = switch child["Title"] as? String ?? "" {
+                case "BookmarksBar", "BookmarksMenu": ""
+                case "com.apple.ReadingList": String(localized: "Reading List")
+                case let name: name.replacing("\n", with: " ")
+                }
+                collect(child, child["Children"] == nil || name.isEmpty ? folder : Shelf.join(folder, name))
+            }
         }
-        collect(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] ?? [:])
-        // Safari does not say when they were added. This keeps their order.
-        let start = Int64(Date.now.timeIntervalSince1970) - Int64(found.count)
-        return found.enumerated().map { KeptPage(url: $1.0, title: $1.1, time: start + Int64($0)) }
+        guard let root = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else { throw CocoaError(.fileReadCorruptFile) }
+        collect(root, "")
+        return found
+    }
+}
+
+/// What is new here.
+nonisolated struct Arrived: Sendable {
+    enum Part { case bookmarks, history, tabs, cookies }
+    var bookmarks = 0, pages = 0
+    /// Safari's, still to be opened.
+    var windows: [TabGroup] = []
+    /// Still to be given to WebKit. Never to be written down or logged.
+    var cookies: [SiteCookie] = []
+    var missed: [Part] = []
+
+    init() {}
+    init(_ new: Imported) { (bookmarks, pages) = (Int(new.bookmarks), Int(new.pages)) }
+}
+
+extension OpenProfile {
+    /// Signs in to sites as in the other browser. Returns how many sites there are.
+    func take(_ cookies: [SiteCookie]) async -> Int {
+        let all = cookies.compactMap { one -> HTTPCookie? in
+            var about: [HTTPCookiePropertyKey: Any] = [
+                .domain: one.domain, .path: one.path, .name: one.name, .value: one.value, .expires: Date(timeIntervalSince1970: Double(one.expires)),
+            ]
+            if one.secure { about[.secure] = "TRUE" }
+            if one.httpOnly { about[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
+            if let same = one.sameSite { about[.sameSitePolicy] = same }
+            return HTTPCookie(properties: about)
+        }
+        if #available(macOS 26, *) { await store.httpCookieStore.setCookies(all) } else {
+            for one in all { await store.httpCookieStore.setCookie(one) }
+        }
+        // Without the subdomains, most of which nobody has heard of.
+        return Set(all.map { $0.domain.split(separator: ".").suffix(2).joined(separator: ".") }).count
     }
 }
 
@@ -66,14 +134,14 @@ struct ImportView: View {
     @State var browsers: [OtherBrowser]
     @State private var chosen = ""
     @State private var profile: Int64?
-    @State private var bookmarks = true
-    @State private var history = true
+    @State private var wanted = OtherBrowser.Wanted()
     @State private var state = Progress.asking
 
-    private enum Progress { case asking, working, done(Imported), notAllowed, failed(String) }
+    private enum Progress { case asking, working, done([LocalizedStringKey], [LocalizedStringKey]), notAllowed, failed(String) }
     private var source: OtherBrowser? { browsers.first { $0.id == chosen } ?? browsers.first }
     private var target: Profile { session.profiles[profile] ?? session.current }
     private var isWorking: Bool { if case .working = state { true } else { false } }
+    private var wantsNothing: Bool { !wanted.bookmarks && !wanted.history && (source?.kind != .safari || !wanted.tabs && !wanted.cookies) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -88,8 +156,12 @@ struct ImportView: View {
                 }
                 if source?.kind != .file {
                     Choices("Bring over:") {
-                        Toggle("Bookmarks", isOn: $bookmarks)
-                        Toggle("History", isOn: $history)
+                        Toggle("Bookmarks", isOn: $wanted.bookmarks)
+                        Toggle("History", isOn: $wanted.history)
+                        if source?.kind == .safari {
+                            Toggle("Open tabs and tab groups", isOn: $wanted.tabs)
+                            Toggle("Cookies, to stay signed in to sites", isOn: $wanted.cookies)
+                        }
                     }
                 }
                 if session.profiles.all.count > 1 {
@@ -106,7 +178,7 @@ struct ImportView: View {
                 Spacer(minLength: 16)
                 Button("Import") { bring() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(isWorking || source == nil || source?.kind != .file && !bookmarks && !history)
+                    .disabled(isWorking || source == nil || source?.kind != .file && wantsNothing)
             }
         }
         .disabled(isWorking)
@@ -118,11 +190,15 @@ struct ImportView: View {
         switch state {
         case .asking: Text("Nothing changes in the other browser. Passwords stay there, too.").foregroundStyle(.secondary)
         case .working: ProgressView().controlSize(.small)
-        case .done(let new):
-            Label(arrived(Int(new.bookmarks), Int(new.pages)), systemImage: "checkmark.circle.fill").symbolRenderingMode(.multicolor)
+        case .done(let new, let missed):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(new.indices, id: \.self) { Label(new[$0], systemImage: "checkmark.circle.fill") }
+                ForEach(missed.indices, id: \.self) { Label(missed[$0], systemImage: "exclamationmark.triangle.fill") }
+            }
+            .symbolRenderingMode(.multicolor)
         case .notAllowed:
             VStack(alignment: .leading, spacing: 8) {
-                Text("macOS protects the data of Safari. Allow this app under Full Disk Access and open it again. Or save your bookmarks in Safari with File > Export, and choose that file here.")
+                Text("macOS protects the data of Safari. Allow this app under Full Disk Access, open it again, and import once more. You can take the permission back afterwards.")
                 Button("Open Full Disk Access…") {
                     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles") { NSWorkspace.shared.open(url) }
                 }
@@ -131,13 +207,23 @@ struct ImportView: View {
         }
     }
 
-    private func arrived(_ marks: Int, _ pages: Int) -> LocalizedStringKey {
-        switch (marks > 0, pages > 0) {
-        case (true, true): "Added ^[\(marks) bookmark](inflect: true) and ^[\(pages) page](inflect: true) of history."
-        case (true, false): "Added ^[\(marks) bookmark](inflect: true)."
-        case (false, true): "Added ^[\(pages) page](inflect: true) of history."
-        case (false, false): "Everything was here already."
+    /// A line for each kind, first what has arrived and then what could not be read.
+    private func lines(_ new: Arrived, tabs: Int, windows: Int, sites: Int) -> Progress {
+        var good: [LocalizedStringKey] = []
+        if new.bookmarks > 0 { good.append("^[\(new.bookmarks) bookmark](inflect: true)") }
+        if new.pages > 0 { good.append("^[\(new.pages) page](inflect: true) of history") }
+        if tabs > 0 { good.append("^[\(tabs) tab](inflect: true) in ^[\(windows) window](inflect: true)") }
+        if sites > 0 { good.append("Cookies of ^[\(sites) site](inflect: true)") }
+        if good.isEmpty, new.missed.isEmpty { good = ["Everything was here already."] }
+        let missed = new.missed.map { part -> LocalizedStringKey in
+            switch part {
+            case .bookmarks: "The bookmarks could not be read."
+            case .history: "The history could not be read."
+            case .tabs: "The open tabs could not be read."
+            case .cookies: "The cookies could not be read."
+            }
         }
+        return .done(good, missed)
     }
 
     private func icon(_ one: OtherBrowser) -> Image {
@@ -160,12 +246,18 @@ struct ImportView: View {
     private func bring() {
         guard let source else { return }
         // The one that is open, or what is suggested in its address field would not know of it.
-        let core = session.profile(target).core
+        let info = target, profile = session.profile(info), wanted = wanted
         state = .working
         Task {
             do {
-                state = .done(try await source.bring(into: core, bookmarks: bookmarks, pages: history))
+                let new = try await source.bring(wanted, into: profile.core, icons: profile.icons.folder)
+                profile.icons.lookAgain()
+                // First, so that the pages find them.
+                let sites = await profile.take(new.cookies)
+                let open = session.open(new.windows, in: info)
+                state = lines(new, tabs: open.tabs, windows: open.windows, sites: sites)
                 session.bookmarksChanged()
+                if open.windows > 0, !Session.isCheck { AppDelegate.shared?.panels.window("Import")?.makeKeyAndOrderFront(nil) }
             } catch ImportError.NotAllowed { state = .notAllowed } catch { state = .failed(error.localizedDescription) }
         }
     }

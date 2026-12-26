@@ -611,7 +611,7 @@ final class Checks {
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
-    // MARK: Importing
+    // MARK: Typing
 
     /// What the address field completes, and what its list offers.
     private func typing() async {
@@ -689,6 +689,8 @@ final class Checks {
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
+    // MARK: Importing
+
     /// From a made-up library, never from the browsers on this Mac.
     private func importing() async {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -714,22 +716,53 @@ final class Checks {
         INSERT INTO history_items VALUES (1, 'https://a.nz/terns', 2); INSERT INTO history_visits VALUES (1, 700000000.5, 'Terns');
         """)
         let leaf = { (url: String, title: String) -> [String: Any] in ["URLString": url, "URIDictionary": ["title": title]] }
-        let marks: [String: Any] = ["Children": [["Title": "BookmarksBar", "Children": [leaf("https://b.nz/1", "One"), leaf("https://b.nz/2", "Two")]],
+        let birds: [String: Any] = ["Title": "Birds", "Children": [leaf("https://b.nz/4", "Four"), ["Title": "Large", "Children": [leaf("https://b.nz/5", "Five")]]]]
+        let marks: [String: Any] = ["Children": [["Title": "BookmarksBar", "Children": [leaf("https://b.nz/1", "One"), birds, leaf("https://b.nz/2", "Two")]],
                                                  ["Title": "com.apple.ReadingList", "Children": [leaf("https://b.nz/3", "Later")]]]]
         try! PropertyListSerialization.data(fromPropertyList: marks, format: .binary, options: 0).write(to: safari.appending(path: "Bookmarks.plist"))
+        let container = library.appending(path: "Containers/com.apple.Safari/Data/Library"), page = site.appending(path: "article").absoluteString
+        write("", container.appending(path: "Safari/x"))
+        database(container.appending(path: "Safari/SafariTabs.db"), """
+        CREATE TABLE bookmarks (id INTEGER PRIMARY KEY, special_id DEFAULT 0, parent, type, subtype DEFAULT 0, title, url, order_index DEFAULT 0, external_uuid, server_id, hidden DEFAULT 0, deleted DEFAULT 0);
+        CREATE TABLE windows (id INTEGER PRIMARY KEY, local_tab_group_id, private_tab_group_id, date_closed, is_last_session DEFAULT 0);
+        INSERT INTO bookmarks (id, parent, type, title) VALUES (1, 0, 1, 'Local'), (2, 0, 1, 'Private'), (3, 0, 1, 'Trip'), (4, 0, 1, 'pinned');
+        INSERT INTO windows VALUES (1, 1, 2, NULL, 0);
+        INSERT INTO bookmarks (parent, type, title, url) VALUES (1, 0, 'Article', '\(page)'), (1, 0, 'Asleep', 'https://b.nz/asleep'), (2, 0, 'Hidden', 'https://private.nz/'),
+            (3, 0, 'Ferry', 'https://b.nz/ferry'), (4, 0, 'Pinned', 'https://b.nz/pinned');
+        """)
+        let icons = safari.appending(path: "Favicon Cache")
+        let bird = NSImage(systemSymbolName: "bird.fill", accessibilityDescription: nil)!
+        write("", icons.appending(path: "favicons/x"))
+        try! NSBitmapImageRep(data: bird.tiffRepresentation!)!.representation(using: .png, properties: [:])!.write(to: icons.appending(path: "favicons/" + Insecure.MD5.hash(data: Data("ICON".utf8)).map { String(format: "%02X", $0) }.joined()))
+        database(icons.appending(path: "favicons.db"), """
+        CREATE TABLE page_url (url, uuid); CREATE TABLE icon_info (uuid, url, timestamp, width, height);
+        INSERT INTO page_url VALUES ('https://b.nz/1', 'ICON'); INSERT INTO icon_info VALUES ('ICON', '', 1, 32, 32);
+        """)
+        write("", container.appending(path: "Cookies/x"))
+        try! Self.cookieFile([(site.host()!, "plain", "1", 0), (site.host()!, "closed", "2", 4), (".b.nz", "safe", "3", 5 | 0x38)]).write(to: container.appending(path: "Cookies/Cookies.binarycookies"))
 
         let window = session.newWindow(), core = window.profile.core, all = OtherBrowser.all(in: library)
         expect(all.map(\.name) == ["Google Chrome – Me", "Google Chrome – Work", "Safari"], "the browsers and their profiles are found \(all.map(\.name))")
-        var new = try? await all[0].bring(into: core, bookmarks: true, pages: true)
-        expect(new == Imported(bookmarks: 1, pages: 2), "Chrome's bookmarks and history arrive")
+        func bring(_ one: OtherBrowser) async throws -> Arrived { try await one.bring(.init(), into: core, icons: window.profile.icons.folder) }
+        var new = try? await bring(all[0])
+        expect(new?.bookmarks == 1 && new?.pages == 2, "Chrome's bookmarks and history arrive")
         expect(core.suggest(text: "hawk", limit: 3).first?.url == "https://a.nz/hawks" && core.isBookmarked(url: "https://a.nz/kites"), "and are suggested")
-        new = try? await all[0].bring(into: core, bookmarks: true, pages: true)
-        expect(new == Imported(bookmarks: 0, pages: 0), "a second time adds nothing")
-        new = try? await all[2].bring(into: core, bookmarks: true, pages: true)
-        expect(new == Imported(bookmarks: 2, pages: 1), "Safari's arrive, without the reading list")
-        expect(core.bookmarks().suffix(2).map(\.title) == ["One", "Two"], "in their order")
-        try! FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: safari.appending(path: "Bookmarks.plist").path)
-        do { _ = try await all[2].bring(into: core, bookmarks: true, pages: true); expect(false, "a protected file is told apart") } catch ImportError.NotAllowed { expect(true, "a protected file is told apart") } catch { expect(false, "a protected file is told apart \(error)") }
+        new = try? await bring(all[0])
+        expect(new?.bookmarks == 0 && new?.pages == 0, "a second time adds nothing")
+        // As version 0.3.0 has brought it over, without its folder.
+        core.saveBookmark(url: "https://b.nz/4", title: "Four")
+        new = try? await bring(all[2])
+        expect(new?.bookmarks == 5 && new?.pages == 1 && new?.missed.isEmpty == true, "Safari's arrive \(String(describing: new?.bookmarks)) \(String(describing: new?.missed))")
+        let marks2 = core.bookmarks().filter { $0.url.hasPrefix("https://b.nz") }
+        expect(marks2.map(\.title) == ["One", "Four", "Five", "Two", "Later", "Ferry"], "in their order \(marks2.map(\.title))")
+        expect(marks2.map(\.folder) == ["", "Birds", "Birds\nLarge", "", "Reading List", "Tab Groups\nTrip"], "and folders \(marks2.map(\.folder))")
+        expect(new?.windows.map { $0.tabs.map(\.title) } == [["Pinned", "Article", "Asleep"]], "the open tabs are found, but nothing private")
+        expect(new?.cookies.count == 3, "and the cookies")
+        window.profile.icons.lookAgain()
+        expect(window.profile.icons.icon(for: URL(string: "https://b.nz/")) != nil, "sites have their icons")
+        let protected = safari.appending(path: "Bookmarks.plist")
+        try! FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: protected.path)
+        do { _ = try await bring(all[2]); expect(false, "a protected file is told apart") } catch ImportError.NotAllowed { expect(true, "a protected file is told apart") } catch { expect(false, "a protected file is told apart \(error)") }
 
         let app = AppDelegate.shared!
         app.useForChecks(session)
@@ -745,15 +778,49 @@ final class Checks {
         press()
         try? await Task.sleep(for: .milliseconds(500))
         await picture(panel, "51-not-allowed")
-        try! FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: safari.appending(path: "Bookmarks.plist").path)
-        core.forgetBookmark(url: "https://b.nz/1")
+        try! FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: protected.path)
+        core.forgetBookmark(url: "https://b.nz/1", folder: nil)
         press()
-        await until("the window imports, too") { core.isBookmarked(url: "https://b.nz/1") }
+        await until("the window imports, too") { core.isBookmarked(url: "https://b.nz/1") && session.windows.count == 2 }
+        let brought = session.windows.last!
+        expect(brought.tabs.map(\.title) == ["Pinned", "Article", "Asleep"] && brought.tabs.map(\.isPinned) == [true, false, false], "the tabs are open")
+        expect(brought.tabs.map(\.isAsleep) == [true, false, true] || brought.selected?.title == "Article", "only one of them is loaded")
+        await until("its page is there") { brought.selected?.isReady == true && brought.selected?.isLoading == false && brought.selected?.url?.absoluteString == page }
+        let seen = try? await brought.selected?.webView?.evaluateJavaScript("document.cookie") as? String
+        expect(seen == "plain=1", "it has its cookies, without those that scripts must not see \(seen ?? "")")
+        let kept = await window.profile.store.httpCookieStore.allCookies()
+        expect(kept.contains { $0.name == "closed" && $0.isHTTPOnly } && kept.contains { $0.name == "safe" && $0.isSecure && $0.sameSitePolicy == .sameSiteStrict }, "which are there, too")
+        expect(session.open([TabGroup(name: "", tabs: [OtherTab(url: page, title: "", pinned: false)])], in: session.current).tabs == 0, "what is open already does not come again")
         await picture(panel, "52-done")
         app.panels.close("Import")
+        app.showBookmarks(nil)
+        await picture(app.panels.window(String(localized: "Bookmarks"))!, "53-bookmarks")
+        app.panels.close(String(localized: "Bookmarks"))
+        let items = window.bookmarkItems.dropFirst()
+        expect(items.prefix(3).map(\.title) == ["Birds", "Reading List", "Tab Groups"], "the menu has the folders \(items.map(\.title))")
+        let folder = items.first?.submenu
+        folder.map { $0.delegate?.menuNeedsUpdate?($0) }
+        expect(folder?.items.map(\.title) == ["Large", "Four"], "with what is in them \(folder?.items.map(\.title) ?? [])")
         app.openSettings(.general)
-        await picture(app.panels.window("Settings")!, "53-general")
+        await picture(app.panels.window("Settings")!, "54-general")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// In the format Safari and WebKit keep them. The flags: 1 is only sent encrypted, 4 is hidden from scripts, then who may send it.
+    private static func cookieFile(_ cookies: [(domain: String, name: String, value: String, flags: UInt32)]) -> Data {
+        func little(_ numbers: [Int]) -> Data { numbers.reduce(into: Data()) { data, n in withUnsafeBytes(of: UInt32(n).littleEndian) { data.append(contentsOf: $0) } } }
+        func big(_ numbers: [Int]) -> Data { numbers.reduce(into: Data()) { data, n in withUnsafeBytes(of: UInt32(n).bigEndian) { data.append(contentsOf: $0) } } }
+        let all = cookies.map { one -> Data in
+            var texts = Data(), places: [Int] = []
+            for text in [one.domain, one.name, "/", one.value] { places.append(56 + texts.count); texts += Data(text.utf8) + [0] }
+            var times = Data()
+            for time in [Date.now.timeIntervalSinceReferenceDate + 86_400, 1] { withUnsafeBytes(of: time.bitPattern.littleEndian) { times.append(contentsOf: $0) } }
+            return little([56 + texts.count, 0, Int(one.flags), 0] + places + [0, 0]) + times + texts
+        }
+        var at = 12 + all.count * 4
+        let places = all.map { one in defer { at += one.count }; return at }
+        let page = Data([0, 0, 1, 0]) + little([all.count] + places + [0]) + all.reduce(Data(), +)
+        return Data("cook".utf8) + big([1, page.count]) + page
     }
 
     // MARK: Extensions

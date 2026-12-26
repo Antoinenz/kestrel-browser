@@ -112,6 +112,24 @@ final class Session {
         return new
     }
 
+    /// The windows of another browser, all tabs but the first asleep. Leaves out those that are open here already.
+    func open(_ groups: [TabGroup], in info: Profile) -> (tabs: Int, windows: Int) {
+        var known = Set(windows.filter { $0.profile.id == info.id }.flatMap(\.tabs).compactMap { $0.url?.absoluteString })
+        let now = Int64(Date.now.timeIntervalSince1970), before = windows.count
+        var count = 0
+        for group in groups {
+            // The same page can be open twice there, and then is here, too.
+            let tabs = group.tabs.filter { !known.contains($0.url) }.map { SavedTab(id: newTabID(), url: $0.url, title: $0.title, pinned: $0.pinned, lastSeen: now) }
+            guard !tabs.isEmpty else { continue }
+            known.formUnion(tabs.map(\.url))
+            let first = tabs.first { !$0.pinned } ?? tabs[0]
+            add(BrowserWindow(id: nextWindow, session: self, profile: profile(info), saved: SavedWindow(id: nextWindow, profile: info.id, selected: first.id, tabs: tabs)))
+            nextWindow += 1
+            count += tabs.count
+        }
+        return (count, windows.count - before)
+    }
+
     /// The window that is used now, or was last.
     var front: BrowserWindow? {
         for window in NSApp.orderedWindows { if let found = windows.first(where: { $0.window === window }) { return found } }
