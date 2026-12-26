@@ -203,7 +203,7 @@ struct AccountView: View {
         case (_, .mail): "A code is on its way to \(form.email). If you have an account already, the email says so."
         case (_, .second): "Type the code that your app shows for this account."
         case (_, .setUp): "Scan this with an app that shows codes, such as a password manager on your phone. Then type the code it shows."
-        case (.create, _): "Your password also locks what you sync, so nobody else can read it, not even whoever runs the server."
+        case (.create, _): "Your password also locks what you sync. With a good one nobody else can read it, not even whoever runs the server."
         case (.signIn, _): nil
         case (.forgot, _): "You need the recovery code from when you made the account. Your other Macs will have to sign in again."
         case (.password, _): "Your other Macs will have to sign in again."

@@ -1,6 +1,6 @@
 # 15 - Sync
 
-Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Two crates, `crates/sync-core` (keys, encryption, merging, messages) and `crates/sync-server` (the service). Both are built and tested. The server runs since 2026-12-26 and takes [reports about problems](#feedback); nobody can sign up yet, because the browser has no windows for sync. Nobody from outside has looked at the design.
+Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Three crates: `crates/sync-core` (keys, encryption, merging, messages), `crates/sync-server` (the service) and `crates/browser-sync` ([in the browser](#in-the-browser)). All are built and tested. The server runs since 2026-12-26 and takes [reports about problems](#feedback); nobody can sign up yet, because it cannot send emails. Nobody from outside has looked at the design.
 
 ## The promise, and where it ends
 
@@ -63,7 +63,7 @@ passkey ─ PRF ─────────────────────�
 - **Changing the password** makes a new wrap. No record is touched. All other devices have to sign in again.
 - The **recovery code** is 32 letters and digits, and 4 more that catch typing mistakes. It opens its wrap, and signs the sign-in with an Ed25519 key made from it. The server only has the public half. It is used once: the new password comes with a new code.
 - **Forgetting the password without a code means the data is gone.** Sign-up shows the code before the account exists, and goes on only when it was saved, printed, or the user has ticked "If I lose my password and this code, nobody can bring my data back". Every device that is signed in still has everything, and can start a new account.
-- On a Mac the account key and the device key go into the keychain, for this device only.
+- On a Mac the account key and the device key are in a file that only the user can read, and stay out of backups.
 - **Rotation**: "This device was stolen" asks for the password, makes a new account key, uploads everything again under it (the next *epoch*), and then switches in one step. The old records are deleted, all other devices are signed out, the recovery code is new, and passkeys no longer open the data until they are set up again. The old key then opens nothing the server has. If another device sends something while this goes on, the server refuses the last step and it starts over, so nothing is lost. It is the only thing that uploads everything again.
 
 ## Signing in
@@ -127,11 +127,11 @@ When something does not fit, the device stops syncing and says so. It never dele
 
 ### Amounts
 
-- History: the last 90 days, at most 50,000 pages. Older ones leave the server (their row stays with an id and no content, about 60 bytes, until the next rotation), not the device they are on.
-- A push has at most 1,000 records and 4 MiB; a pull comes in parts of about 2 MiB. Bookmarks go up 2 seconds after a change, history every 5 minutes and when quitting. Nothing of this runs while a tab is opened or an address typed.
+- History: the last 90 days, at most 50,000 pages. Older ones leave the server, not the device they are on. Their row stays with an id and no content, about 60 bytes. When three quarters of an account's records are used up, the server deletes these rows. A device that has not been there since then gets everything again and compares.
+- A push has at most 1,000 records and 4 MiB; a pull comes in parts of about 2 MiB. Bookmarks go up 2 seconds after a change, history every 5 minutes. Nothing of this runs while a tab is opened or an address typed.
 - 100 MiB and 200,000 records per account.
 - Deleting the history sends the ids as removed, without a tombstone for each. A device that has a page changed since then keeps it.
-- **A new device** gets everything, merges it with what it has, and sends the rest. Profiles are records too. The app matches them by name and asks if it is not sure.
+- **A new device** gets everything, merges it with what it has, and sends the rest. Profiles are records too. The app matches them by name.
 - **Removing a device** ends its access at once. What it already has stays on it. For a stolen one there is the rotation.
 - **Deleting the account** deletes all its rows, overwritten in the file (`secure_delete`), and they leave the backups with those, after 30 days at most.
 - **Export**: the browser has everything and writes the usual bookmark file. What the server knows about the person is in `account/info`.
@@ -194,16 +194,28 @@ One program, one SQLite file in WAL mode, listening on the LAN side behind the C
 - **Abuse**: sign-up needs a code from an email; limits as above; bodies have a maximum. Proof of work or Turnstile only if someone makes it necessary. Turnstile would load Cloudflare's script, so proof of work first.
 - **Law**: the owner is an agency under New Zealand's Privacy Act 2020: say what is collected and why, let people see and correct it, keep it safe, and tell the Privacy Commissioner and the people [as soon as practicable, ideally within 72 hours](https://www.privacy.org.nz/responsibilities/privacy-breaches/notify-us/), of a breach that may cause serious harm. If it is offered to people in the EU, the GDPR applies too: a legal basis (the contract), export and deletion, contracts with Cloudflare, 72 hours for a breach ([art. 33](https://gdpr-info.eu/art-33-gdpr/)), and strictly a representative in the EU unless the processing is occasional ([art. 27](https://gdpr-info.eu/art-27-gdpr/)). Encrypted data is still personal data, but a leak of it need not be told to every person ([art. 34](https://gdpr-info.eu/art-34-gdpr/)). A page with a privacy notice is needed before the first stranger signs up. This is not legal advice.
 
-## Connecting the browser
+## In the browser
 
-`sync_core::client::Client` has every conversation with the server and takes a function that sends one POST, so the app can use `URLSession`. `Replica` holds the records and what the server has of them.
+| | |
+| --- | --- |
+| `crates/browser-sync` | Finds out what has changed in the browser's file, and writes there what comes from other devices |
+| `crates/browser-ffi/src/sync.rs` | `Account`: sign-up, sign-in and everything else the app can ask for |
+| `Syncer.swift` | When to sync, and `URLSession` for the requests |
+| `AccountForm.swift`, `SyncPage.swift` | The windows |
 
-- `Replica` is in memory as a whole and can be saved as JSON. That is right for bookmarks. For history the same fields should go into tables of the browser's database, and only what changed be read.
-- Off the main thread, all of it. Signing in uses 256 MB for half a second.
-- What is there before the first sync goes in with the times it has, the oldest first. Otherwise old titles would beat newer ones from another device.
-- After `Error::Tampered` or `Error::Sealed`: stop, say so, delete nothing.
-- One device key per account, kept in the keychain with the account key. Its clock may not run backwards for long: a request with an older time than the last one is refused, so keep the last number too, or sign in again with a new key.
-- Not built: the windows for all this, the 90 days of history, emails in other languages, and deleting unused accounts.
+- **What sync knows is in the browser's own file** (`sync_record`, `note`), and is always written in one step with the bookmarks and pages it is about. So whatever is different between the two was changed on this device since, and no list of changes has to be kept.
+- **A run**: write down what changed here, exchange with the server, write down what came. If the user changes something in between, their change stays and goes up next. When nothing has changed here, one small request asks for news.
+- **The first run** fetches everything and offers what is here with the times it has, so old titles do not beat newer ones. The same happens for one kind when its switch is turned on again.
+- **Profiles** find each other by name. An empty one, as every new browser has, takes the place of the first one in the account. Any other becomes a profile of its own: two that were joined by mistake could not be taken apart. Name and colour are synced, the photo is not.
+- **Deleting a profile** deletes it on this device only. It stays in the account for the others, and there is no way yet to delete it from the account alone.
+- **Deleting more than 200 pages at once** counts as clearing the history, and leaves nothing behind in the account.
+- **When**: 10 seconds after the start, 2 seconds after a bookmark was changed, every 5 minutes, and when the app comes to the front or leaves it, at most once a minute.
+- **The keys** are in a file that only the user can read (`Account.key`), left out of backups. The keychain would ask for the user's password after every update, because the app is not signed through Apple's paid program.
+- After `Tampered` or `Sealed` it stops, says so and deletes nothing. The user can merge again from the start.
+- **Measured** with 50,000 made-up pages on the development Mac, server beside it: 1.3 s to send all, 0.7 s on a second device, 0.17 s after one visit. None of it on the main thread.
+- **Checks**: `cargo test -p browser-sync` lets three browsers do things at random while requests and answers get lost, and compares them. `--check-sync` does it with two real ones and needs `cargo build -p sync-server` first.
+- **Not built**: a new account key for a stolen device, changing the address, passkeys, folders with ids, open tabs, emails in other languages, and deleting unused accounts.
+- The page is in the settings of every build for trying out. In releases it is hidden (`SYNC_release` in `Name.xcconfig`) until the server takes new accounts.
 
 ## Decided by the owner (2026-12-26)
 
