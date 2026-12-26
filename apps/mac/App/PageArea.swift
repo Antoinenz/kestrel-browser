@@ -1,4 +1,4 @@
-import AppKit
+import WebKit
 
 /// Holds pages. The top one is seen; a page put at the bottom is hidden by it but still counts as visible,
 /// so WebKit paints it. That is how a page wakes, or is photographed, without the user seeing it.
@@ -6,6 +6,7 @@ final class PageArea: NSView {
     private let cover = NSView()
     private var shown: Picture?
     private let link = LinkLabel()
+    let line = LoadLine()
     var onTouch: (() -> Void)?
 
     init() {
@@ -17,6 +18,10 @@ final class PageArea: NSView {
         cover.wantsLayer = true
         cover.layer?.contentsGravity = .topLeft
         cover.layer?.isOpaque = true
+        // Over the pages, but under a picture, which looks as if the page were there.
+        addSubview(line)
+        line.layer?.zPosition = 1
+        cover.layer?.zPosition = 2
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -41,6 +46,7 @@ final class PageArea: NSView {
     }
     override func layout() {
         super.layout()
+        lay(line, 0, 0, bounds.width, 3)
         let size = link.intrinsicContentSize
         lay(link, 6, bounds.height - size.height - 6, min(size.width, bounds.width * 0.6), size.height)
     }
@@ -50,6 +56,7 @@ final class PageArea: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         link.removeFromSuperview()
+        line.follow(page as? WKWebView)
         if let page { place(page, .above) }
         if let picture {
             cover.layer?.contentsScale = window?.backingScaleFactor ?? 2

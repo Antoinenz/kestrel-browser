@@ -61,6 +61,8 @@ final class Tab: NSObject {
 
     var isAsleep: Bool { saved != nil && webView == nil }
     var isLoading: Bool { webView?.isLoading ?? false }
+    /// Worth a sign in the strip. Not while a picture stands in for the page, or when the page wakes before anyone asked for it.
+    var showsLoading: Bool { isLoading && (saved == nil || picture == nil && self === owner?.selected) }
     var url: URL? {
         if case .failed(let url, _) = trouble { return url }
         return saved?.url ?? webView?.url
