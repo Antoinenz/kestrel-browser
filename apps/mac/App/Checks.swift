@@ -31,6 +31,7 @@ final class Checks {
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
+            case "--check-card": await checks.tabCard()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -1421,6 +1422,110 @@ final class Checks {
         if let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] {
             for (i, strip) in strips.enumerated() { try? strip?.write(to: URL(filePath: to).appending(path: "79-stuck-\(i).png")) }
         }
+    }
+
+    // MARK: What is said about a tab
+
+    private func tabCard() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        Motion.chosen = .all
+        let window = session.newWindow(), see = Seen(window: window), strip = see.strip, card = strip.card
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        func isUp() -> Bool { !card.isHidden }
+        func rest(on tab: Tab?) {
+            // It stays there, whatever the tabs do.
+            let at = tab.map { see.item($0) }.map { $0.superview!.convert(NSPoint(x: $0.frame.midX, y: $0.frame.midY), to: nil) }
+            strip.pointer = { at }
+            strip.pointerMoved()
+        }
+        let article = window.selected!
+        window.go(to: site.appending(path: "article"))
+        let other = window.open(URLRequest(url: site.appending(path: "other")), from: nil, select: false)
+        window.newTab(nil)
+        let new = window.selected!
+        await until("two pages load") { !article.isLoading && !other.isLoading && article.title == "Article" }
+        await until("the first has its picture") { article.webView?.superview == nil }
+        see.settle()
+        strip.isDim = false
+
+        rest(on: article)
+        await see.rest(0.2)
+        expect(!isUp() && card.title.stringValue.isEmpty, "a pointer that passes a tab brings up nothing, and nothing is made for it")
+        await see.rest(0.4)
+        expect(isUp() && card.title.stringValue == "Article" && card.address.stringValue == "127.0.0.1/article", "one that rests there is told its name and address: \(card.title.stringValue), \(card.address.stringValue)")
+        expect(card.facts.stringValue.contains("MB") && card.facts.stringValue.contains("CPU"), "and what it uses: \(card.facts.stringValue)")
+        let home = see.item(article), spot = home.convert(home.bounds, to: card.superview)
+        expect(card.frame.minY == spot.maxY + 4 && card.frame.minX == spot.minX, "below the tab")
+        await picture(window, "85-card-dark")
+        rest(on: other)
+        expect(isUp() && card.tab === other && card.address.stringValue.hasSuffix("/other"), "the next tab does not have to be waited for")
+        strip.pointer = { nil }
+        for _ in 0..<8 { strip.pointerMoved(); await see.rest(0.02) }
+        expect(!isUp(), "it goes when the pointer is on no tab, also while that moves")
+        rest(on: new)
+        await see.rest(0.6)
+        expect(isUp() && card.address.isHidden && card.facts.isHidden && card.frame.height < 40, "of a new tab there is only the name")
+        rest(on: article)
+        strip.press(article, NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+        strip.release()
+        strip.pointerMoved()
+        await see.rest(0.6)
+        expect(!isUp(), "a click sends it away, until the pointer comes back")
+        rest(on: nil)
+
+        // What the page does
+        _ = try? await article.webView!.evaluateJavaScript("setInterval(() => { const end = performance.now() + 90; while (performance.now() < end); }, 100); 0")
+        rest(on: article)
+        await see.rest(1.8)
+        let busy = card.facts.stringValue
+        let share = busy.components(separatedBy: " · ").first { $0.contains("CPU") }.flatMap { Int($0.filter(\.isNumber)) } ?? 0
+        expect((60...130).contains(share), "a page that keeps a core busy says so: \(busy)")
+        rest(on: nil)
+        window.select(new)
+        await until("it has its picture") { article.webView?.superview == nil }
+        await window.sleep([other, article])
+        see.settle()
+        // Not with the pointer, which would wake it.
+        card.point(at: article, see.item(article), isBeside: false)
+        await see.rest(0.6)
+        expect(card.facts.stringValue == String(localized: "Asleep"), "of a sleeping one: \(card.facts.stringValue)")
+        card.hide()
+
+        // Long words, and little room
+        NSApp.appearance = NSAppearance(named: .aqua)
+        let long = window.open(URLRequest(url: site.appending(path: "other/" + String(repeating: "a-long-way-to-go/", count: 12))), from: nil, select: false)
+        await until("a page with a long address loads") { !long.isLoading }
+        see.settle()
+        rest(on: long)
+        await see.rest(0.6)
+        expect(card.frame.height < 110 && card.superview!.bounds.contains(card.frame), "a long address ends after two lines \(card.frame)")
+        await picture(window, "86-card-light")
+        window.window.setContentSize(NSSize(width: 460, height: 400))
+        see.settle()
+        expect(!isUp(), "it goes when the window changes its size")
+        rest(on: nil)
+        rest(on: long)
+        await see.rest(0.6)
+        expect(isUp() && card.superview!.bounds.insetBy(dx: Look.gap, dy: Look.gap).contains(card.frame), "and stays inside a small one \(card.frame)")
+        await picture(window, "87-card-small")
+        window.close(long)
+        see.settle()
+        expect(!isUp(), "it goes with its tab")
+
+        // At the side
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        UserDefaults.standard.register(defaults: ["tabsAtSide": true, "sideWidth": 200])
+        session.followSettings()
+        see.settle()
+        rest(on: nil)
+        rest(on: article)
+        await see.rest(0.6)
+        let row = see.item(article).convert(see.item(article).bounds, to: card.superview)
+        expect(isUp() && card.frame.minX == row.maxX + 6 && card.frame.minY == row.minY, "at the side it is beside the tab")
+        await picture(window, "88-card-side")
+        UserDefaults.standard.register(defaults: ["tabsAtSide": false])
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
