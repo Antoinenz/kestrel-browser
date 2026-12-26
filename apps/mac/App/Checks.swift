@@ -2414,6 +2414,10 @@ final class Checks {
         // Sending
         let inbox = await Inbox.start()
         do throws(Report.Failure) { try await report.send(to: inbox, key: Self.reportKey) } catch { expect(false, "it is sent: \(error)") }
+        // Only when asked to: the whole way, to the server that the app was built for.
+        if ProcessInfo.processInfo.environment["CHECK_SENDS_FOR_REAL"] != nil {
+            do throws(Report.Failure) { try await report.send(); print("       sent for real") } catch { expect(false, "the real server takes it: \(error)") }
+        }
         let body = Inbox.last.body, sealed = ((try? JSONSerialization.jsonObject(with: body)) as? [String: String])?["sealed"].flatMap { Data(base64Encoded: $0) }
         expect(Inbox.last.head.hasPrefix("POST /v1/feedback ") && sealed?.count == 4 << 20 && sealed?.range(of: Data("tab bar".utf8)) == nil, "a report of a common size arrives, and can't be read on the way")
         print(Inbox.last.head.split(separator: "\r\n").map { "       " + $0 }.joined(separator: "\n"))
