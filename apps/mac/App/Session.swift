@@ -20,7 +20,7 @@ final class Session {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         storage = try Storage.open(path: folder.appending(path: "browser.db").path)
         nextTab = try storage.nextTab()
-        profiles = try Profiles(storage: storage)
+        profiles = try Profiles(storage: storage, folder: folder)
         profiles.onChange = { [weak self] in self?.windows.forEach { $0.showProfile() } }
     }
     static let isCheck = CommandLine.arguments.contains { $0.hasPrefix("--check") }

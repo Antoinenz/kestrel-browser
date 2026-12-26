@@ -40,11 +40,13 @@ pub struct Profile {
     pub data: String,
     /// A name the app knows. Empty until one is chosen.
     pub color: String,
+    /// Which photo stands for it, by a name the app knows. Empty for none.
+    pub photo: String,
 }
 
 impl From<store::Profile> for Profile {
     fn from(p: store::Profile) -> Self {
-        Self { id: p.id, name: p.name, data: p.data, color: p.color }
+        Self { id: p.id, name: p.name, data: p.data, color: p.color, photo: p.photo }
     }
 }
 
@@ -87,12 +89,12 @@ impl Storage {
         Ok(self.reader().profiles()?.into_iter().map(Into::into).collect())
     }
 
-    pub fn add_profile(&self, name: &str, data: &str, color: &str) -> Result<Profile, StorageError> {
-        Ok(self.reader().add_profile(name, data, color)?.into())
+    pub fn add_profile(&self, name: &str, data: &str, color: &str, photo: &str) -> Result<Profile, StorageError> {
+        Ok(self.reader().add_profile(name, data, color, photo)?.into())
     }
 
-    pub fn change_profile(&self, id: i64, name: String, color: String) {
-        self.disk.run(move |store| store.change_profile(id, &name, &color));
+    pub fn change_profile(&self, id: i64, name: String, color: String, photo: String) {
+        self.disk.run(move |store| store.change_profile(id, &name, &color, &photo));
     }
 
     /// Deletes its history, bookmarks and windows. Once the web engine has deleted its site data, `forget_profile`
@@ -286,7 +288,7 @@ mod tests {
         let path = path.to_str().unwrap();
 
         let storage = Storage::open(path).unwrap();
-        let profile = storage.add_profile("Home", "store", "").unwrap();
+        let profile = storage.add_profile("Home", "store", "", "").unwrap();
         let core = storage.core(profile.id);
         core.record_visit("https://a.nz/", "Kite");
         core.record_visit("https://b.nz/1", "Hawk");

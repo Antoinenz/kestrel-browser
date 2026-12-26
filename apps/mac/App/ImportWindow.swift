@@ -167,7 +167,7 @@ struct ImportView: View {
                 if session.profiles.all.count > 1 {
                     Choices("Into profile:") {
                         Picker("Into profile:", selection: Binding { target.id } set: { profile = $0 }) {
-                            ForEach(session.profiles.all, id: \.id) { one in Label { Text(one.name) } icon: { Image(nsImage: one.picture(16)) }.tag(one.id) }
+                            ForEach(session.profiles.all, id: \.id) { one in Label { Text(one.name) } icon: { Image(nsImage: session.profiles.picture(one, 16)) }.tag(one.id) }
                         }
                         .labelsHidden().fixedSize()
                     }

@@ -73,6 +73,10 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (profile, host)
     ) WITHOUT ROWID;
 ",
+    "
+    ALTER TABLE profile ADD COLUMN photo TEXT NOT NULL DEFAULT '';
+    UPDATE profile SET photo = 'account' WHERE id = (SELECT min(id) FROM profile WHERE removed = 0);
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +87,8 @@ pub struct Profile {
     pub data: String,
     /// A name the app knows. Empty until one is chosen.
     pub color: String,
+    /// Which photo stands for it, by a name the app knows. Empty for none.
+    pub photo: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -160,21 +166,32 @@ impl Store {
     }
 
     fn profiles_where(&self, removed: bool) -> Result<Vec<Profile>> {
-        let mut query = self.db.prepare("SELECT id, name, data, color FROM profile WHERE removed = ? ORDER BY id")?;
+        let mut query =
+            self.db.prepare("SELECT id, name, data, color, photo FROM profile WHERE removed = ? ORDER BY id")?;
         let profiles = query.query_map([removed], |r| {
-            Ok(Profile { id: r.get(0)?, name: r.get(1)?, data: r.get(2)?, color: r.get(3)? })
+            Ok(Profile { id: r.get(0)?, name: r.get(1)?, data: r.get(2)?, color: r.get(3)?, photo: r.get(4)? })
         })?;
         profiles.collect()
     }
 
-    pub fn add_profile(&self, name: &str, data: &str, color: &str) -> Result<Profile> {
-        self.db.execute("INSERT INTO profile (name, data, color) VALUES (?, ?, ?)", [name, data, color])?;
+    pub fn add_profile(&self, name: &str, data: &str, color: &str, photo: &str) -> Result<Profile> {
+        self.db.execute(
+            "INSERT INTO profile (name, data, color, photo) VALUES (?, ?, ?, ?)",
+            [name, data, color, photo],
+        )?;
         let id = self.db.last_insert_rowid();
-        Ok(Profile { id, name: name.to_owned(), data: data.to_owned(), color: color.to_owned() })
+        Ok(Profile {
+            id,
+            name: name.to_owned(),
+            data: data.to_owned(),
+            color: color.to_owned(),
+            photo: photo.to_owned(),
+        })
     }
 
-    pub fn change_profile(&self, id: i64, name: &str, color: &str) -> Result<()> {
-        self.db.execute("UPDATE profile SET name = ?, color = ? WHERE id = ?", params![name, color, id])?;
+    pub fn change_profile(&self, id: i64, name: &str, color: &str, photo: &str) -> Result<()> {
+        let change = "UPDATE profile SET name = ?, color = ?, photo = ? WHERE id = ?";
+        self.db.execute(change, params![name, color, photo, id])?;
         Ok(())
     }
 
@@ -420,18 +437,18 @@ mod tests {
     #[test]
     fn profiles_keep_their_data_apart() {
         let store = Store::in_memory().unwrap();
-        let one = store.add_profile("Home", "a", "").unwrap();
-        let two = store.add_profile("Home", "b", "red").unwrap();
+        let one = store.add_profile("Home", "a", "", "account").unwrap();
+        let two = store.add_profile("Home", "b", "red", "").unwrap();
         assert_eq!(store.profiles().unwrap(), [one, two]);
-        assert!(store.add_profile("Work", "a", "").is_err());
+        assert!(store.add_profile("Work", "a", "", "").is_err());
     }
 
     #[test]
     fn a_removed_profile_takes_its_things_with_it() {
         let mut store = Store::in_memory().unwrap();
-        let home = store.add_profile("Home", "a", "").unwrap();
-        let work = store.add_profile("Work", "b", "red").unwrap();
-        store.change_profile(work.id, "Job", "blue").unwrap();
+        let home = store.add_profile("Home", "a", "", "").unwrap();
+        let work = store.add_profile("Work", "b", "red", "").unwrap();
+        store.change_profile(work.id, "Job", "blue", "file").unwrap();
         for id in [home.id, work.id] {
             store.visit(id, "https://a.nz/", "", 1).unwrap();
             store
@@ -443,7 +460,8 @@ mod tests {
         store.remove_profile(work.id).unwrap();
         assert_eq!(store.profiles().unwrap(), [home]);
         let removed = store.removed_profiles().unwrap();
-        assert_eq!((removed[0].name.as_str(), removed[0].color.as_str()), ("Job", "blue"));
+        let left = &removed[0];
+        assert_eq!((left.name.as_str(), left.color.as_str(), left.photo.as_str()), ("Job", "blue", "file"));
         assert_eq!((store.pages(1).unwrap().len(), store.pages(2).unwrap().len()), (1, 0));
         assert_eq!((store.bookmarks(1).unwrap().len(), store.bookmarks(2).unwrap().len()), (1, 0));
         assert_eq!((store.hidden_sites(1).unwrap().len(), store.hidden_sites(2).unwrap().len()), (1, 0));
@@ -580,7 +598,8 @@ mod tests {
             db.pragma_update(None, "user_version", version as u32).unwrap();
             db.execute_batch("INSERT INTO profile (name, data) VALUES ('Personal', 'x'); INSERT INTO page VALUES (1, 'a', 'A', 1, 1);").unwrap();
             let store = Store::prepare(db).unwrap();
-            let personal = Profile { id: 1, name: "Personal".into(), data: "x".into(), color: String::new() };
+            let (name, data, photo) = ("Personal".into(), "x".into(), "account".into());
+            let personal = Profile { id: 1, name, data, color: String::new(), photo };
             assert_eq!(store.profiles().unwrap(), [personal], "from version {version}");
             assert_eq!(store.pages(1).unwrap().len(), 1);
             assert_eq!(store.bookmarks(1).unwrap(), []);
