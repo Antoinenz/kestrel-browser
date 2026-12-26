@@ -13,7 +13,9 @@ final class PageView: WKWebView {
         if Session.isCheck {
             let items = menu.items
             menu.removeAllItems()
-            Self.caught = NSMenu(items)
+            let copy = NSMenu(items)
+            (copy.allowsContextMenuPlugIns, copy.automaticallyInsertsWritingToolsItems) = (menu.allowsContextMenuPlugIns, menu.automaticallyInsertsWritingToolsItems)
+            Self.caught = copy
             // Even an empty menu waits for a click.
             for delay in [0, 0.05, 0.2] {
                 menu.perform(#selector(NSMenu.cancelTrackingWithoutAnimation), with: nil, afterDelay: delay, inModes: [.common, .eventTracking])
@@ -28,6 +30,8 @@ final class PageView: WKWebView {
 
     func arrange(_ menu: NSMenu) {
         guard let tab = navigationDelegate as? Tab, let browser = tab.owner else { return }
+        // Among the services is a search in Safari. All of them are still in the app's own menu.
+        menu.leaveOutSystemItems()
         func find(_ name: String) -> NSMenuItem? { menu.items.first { $0.identifier?.rawValue == "WKMenuItemIdentifier" + name } }
         func put(_ items: [NSMenuItem], for old: NSMenuItem) {
             let at = menu.index(of: old)
