@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The settings: a row of icons, and one short page for each. The window takes the size of the page.
 final class SettingsWindow: NSTabViewController {
-    enum Page: String { case general, appearance, search, privacy, extensions, updates }
+    enum Page: String { case general, appearance, search, privacy, profiles, extensions, updates }
 
     init(session: Session, updater: Updater?) {
         super.init(nibName: nil, bundle: nil)
@@ -13,9 +13,8 @@ final class SettingsWindow: NSTabViewController {
         add(.appearance, String(localized: "Appearance"), "paintbrush", AppearancePage(session: session))
         add(.search, String(localized: "Search"), "magnifyingglass", SearchPage())
         add(.privacy, String(localized: "Privacy"), "hand.raised", PrivacyPage(session: session))
-        if let extensions = session.front?.profile.extensions ?? session.mainProfile.extensions {
-            add(.extensions, String(localized: "Extensions"), "puzzlepiece.extension", ExtensionsPage(extensions: extensions))
-        }
+        add(.profiles, String(localized: "Profiles"), "person.crop.circle", ProfilesPage(session: session))
+        add(.extensions, String(localized: "Extensions"), "puzzlepiece.extension", ExtensionsPage(session: session))
         if let updater { add(.updates, String(localized: "Updates"), "arrow.triangle.2.circlepath", UpdatesPage(updater: updater)) }
         show(Page(rawValue: UserDefaults.standard.string(forKey: "settingsPage") ?? "") ?? .general)
     }

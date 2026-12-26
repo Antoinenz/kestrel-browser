@@ -4,6 +4,26 @@ import WebKit
 
 /// Which extensions a profile uses. A page of the settings.
 struct ExtensionsPage: View {
+    let session: Session
+    @State private var chosen: Int64?
+
+    var body: some View {
+        let info = session.profiles[chosen] ?? session.current
+        VStack(alignment: .leading, spacing: 14) {
+            if session.profiles.all.count > 1 {
+                Picker("Extensions of:", selection: Binding { info.id } set: { chosen = $0 }) {
+                    ForEach(session.profiles.all, id: \.id) { one in Label { Text(one.name) } icon: { Image(nsImage: one.picture(16)) }.tag(one.id) }
+                }
+                .fixedSize()
+            }
+            if let extensions = session.profile(info).extensions { ExtensionsList(extensions: extensions).id(info.id) }
+        }
+        // It stays with this one when another window comes to the front.
+        .onAppear { chosen = chosen ?? session.current.id }
+    }
+}
+
+private struct ExtensionsList: View {
     /// One that is installed, on or not.
     private struct Row: Identifiable { let id: String, path: String, name: String, icon: NSImage?, known: Extensions.Known? }
 

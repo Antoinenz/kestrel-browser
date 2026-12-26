@@ -6,23 +6,23 @@ final class Session {
     let storage: Storage
     let downloads = Downloads()
     let updater: Updater?
-    private let folder: URL
+    let profiles: Profiles
+    let folder: URL
     private(set) var windows: [BrowserWindow] = []
-    private var profiles: [Int64: OpenProfile] = [:]
+    private var used: [Int64: OpenProfile] = [:]
     /// Shared by all private windows and gone with the last one.
     private weak var privateProfile: OpenProfile?
     private var nextTab: UInt64
     private var nextWindow: Int64 = 1
-    private let main: Profile
 
     init(folder: URL, updater: Updater? = nil) throws {
         (self.folder, self.updater) = (folder, updater)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         storage = try Storage.open(path: folder.appending(path: "browser.db").path)
         nextTab = try storage.nextTab()
-        main = try storage.profiles().first ?? storage.addProfile(name: String(localized: "Personal"), data: Self.isCheck ? ProcessInfo.processInfo.environment["CHECK_PROFILE"] ?? "" : UUID().uuidString)
+        profiles = try Profiles(storage: storage)
+        profiles.onChange = { [weak self] in self?.windows.forEach { $0.showProfile() } }
     }
-    /// Checks leave nothing in WebKit's folders.
     static let isCheck = CommandLine.arguments.contains { $0.hasPrefix("--check") }
 
     func newTabID() -> UInt64 {
@@ -30,10 +30,10 @@ final class Session {
         return nextTab
     }
 
-    var spares: [OpenProfile] { Array(profiles.values) + [privateProfile].compactMap(\.self) }
+    var spares: [OpenProfile] { Array(used.values) + [privateProfile].compactMap(\.self) }
 
-    private func profile(_ info: Profile) -> OpenProfile {
-        if let open = profiles[info.id] { return open }
+    func profile(_ info: Profile) -> OpenProfile {
+        if let open = used[info.id] { return open }
         let new = OpenProfile(info, storage: storage, folder: folder)
         new.extensions?.windows = { [weak self] in
             guard let self else { return [] }
@@ -41,7 +41,7 @@ final class Session {
             return mine.sorted { (order.firstIndex(of: $0.window) ?? .max) < (order.firstIndex(of: $1.window) ?? .max) }
         }
         new.extensions?.openWindow = { [weak self] in self?.newWindow() }
-        profiles[info.id] = new
+        used[info.id] = new
         return new
     }
 
@@ -53,8 +53,31 @@ final class Session {
 
     func followSettings() { windows.forEach { $0.followSettings() } }
     func bookmarksChanged() { windows.forEach { $0.bookmarksChanged() } }
-    /// The one whose history and bookmarks are shown when no window is open, or only a private one.
-    var mainProfile: OpenProfile { profile(main) }
+    /// The profile of the window in front. If that is private or there is none, the one used last.
+    var current: Profile { profiles[front?.profile.id] ?? profiles[last] ?? profiles.all[0] }
+    var currentProfile: OpenProfile { profile(current) }
+    private var last: Int64? = isCheck ? nil : UserDefaults.standard.object(forKey: "lastProfile") as? Int64
+    func used(_ profile: OpenProfile) {
+        guard let id = profile.id, id != last else { return }
+        last = id
+        if !Self.isCheck { UserDefaults.standard.set(id, forKey: "lastProfile") }
+    }
+    /// Goes to a window of this profile, or opens one.
+    func show(_ info: Profile) {
+        guard let window = front(of: info.id) else { newWindow(in: info); return }
+        if window.window.isMiniaturized { window.window.deminiaturize(nil) }
+        if !Self.isCheck { window.window.makeKeyAndOrderFront(nil) }
+    }
+    func front(of profile: Int64?) -> BrowserWindow? {
+        let order = NSApp.orderedWindows
+        return windows.filter { $0.profile.id == profile }.min { (order.firstIndex(of: $0.window) ?? .max) < (order.firstIndex(of: $1.window) ?? .max) }
+    }
+    /// Closes everything of this profile, so that its data can be deleted.
+    func close(_ info: Profile) {
+        for window in windows where window.profile.id == info.id { window.window.close() }
+        used.removeValue(forKey: info.id)?.extensions?.stop()
+        if last == info.id { last = nil }
+    }
 
     // MARK: Windows
 
@@ -63,20 +86,19 @@ final class Session {
 
     /// The windows from the last time. False if there were none.
     func restore() -> Bool {
-        let known = Dictionary(uniqueKeysWithValues: ((try? storage.profiles()) ?? []).map { ($0.id, $0) })
         for saved in (try? storage.windows()) ?? [] where !saved.tabs.isEmpty {
             nextWindow = max(nextWindow, saved.id + 1)
-            add(BrowserWindow(id: saved.id, session: self, profile: profile(known[saved.profile] ?? main), saved: saved))
+            add(BrowserWindow(id: saved.id, session: self, profile: profile(profiles[saved.profile] ?? profiles.all[0]), saved: saved))
         }
         return !windows.isEmpty
     }
 
-    @discardableResult func newWindow(isPrivate: Bool = false) -> BrowserWindow {
+    @discardableResult func newWindow(isPrivate: Bool = false, in info: Profile? = nil) -> BrowserWindow {
         let profile: OpenProfile
         if isPrivate {
-            profile = privateProfile ?? OpenProfile(marks: self.profile(main).core)
+            profile = privateProfile ?? OpenProfile(marks: currentProfile.core)
             privateProfile = profile
-        } else { profile = self.profile(main) }
+        } else { profile = self.profile(info ?? current) }
         defer { nextWindow += 1 }
         return add(BrowserWindow(id: nextWindow, session: self, profile: profile))
     }

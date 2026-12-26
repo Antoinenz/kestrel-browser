@@ -36,13 +36,13 @@ final class Toolbar: NSView {
         more.show(Self.dots, String(localized: "Menu"))
         more.opensMenu(self, #selector(openMenu))
         (update.target, update.action) = (self, #selector(openUpdate))
-        if browser.profile.id == nil { profile.show("hand.raised.circle", String(localized: "Private Window")) }
         for view in [back, forward, reload, box, extensions, downloads, profile, update, more] { addSubview(view) }
         for view in [site, omnibox.site, omnibox.field, star] { box.addSubview(view) }
         omnibox.site.onChange = { [weak self] in self?.needsLayout = true }
         showDownloads()
         showUpdate()
         showExtensions()
+        showProfile()
         followSettings()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -94,6 +94,13 @@ final class Toolbar: NSView {
         downloads.isHidden = browser.session.downloads.items.isEmpty
         downloads.show(browser.session.downloads.isRunning ? "arrow.down.circle.dotted" : "arrow.down.circle", String(localized: "Downloads"))
         needsLayout = true
+    }
+    /// With only one there is nothing to tell apart.
+    func showProfile() {
+        let all = browser.session.profiles
+        if browser.profile.id == nil { profile.show("hand.raised.circle", String(localized: "Private Window")) }
+        else if all.all.count > 1, let info = all[browser.profile.id] { profile.show(info.picture(18), info.name) }
+        else { profile.show("person.crop.circle", String(localized: "Profile")) }
     }
     func showUpdate() {
         update.isHidden = browser.session.updater?.ready == nil

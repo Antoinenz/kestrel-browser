@@ -268,6 +268,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         showExtensions()
     }
     func showExtensions() { bar.showExtensions() }
+    func showProfile() { bar.showProfile() }
     /// Where the popup of this extension belongs.
     func button(for id: String) -> NSView { bar.button(for: id) }
 
@@ -352,7 +353,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         window.contentView = NSView()
         session.closed(self)
     }
-    func windowDidBecomeKey(_ notification: Notification) { profile.extensions?.controller.didFocusWindow(self) }
+    func windowDidBecomeKey(_ notification: Notification) {
+        session.used(profile)
+        profile.extensions?.controller.didFocusWindow(self)
+    }
     func windowDidResize(_ notification: Notification) { session.remember(window) }
     func windowDidMove(_ notification: Notification) { session.remember(window) }
     func windowWillEnterFullScreen(_ notification: Notification) { strip.isFullScreen = true }

@@ -67,6 +67,7 @@ enum MainMenu {
         let bookmarks = live(String(localized: "Bookmarks")) {
             [Command.bookmark.item, Command.bookmarks.item] + (AppDelegate.shared?.front?.bookmarkItems ?? [])
         }
+        let profiles = live(String(localized: "Profiles")) { AppDelegate.shared?.profileItems ?? [] }
         let numbers = (1...9).map { n in
             let one = item(n == 9 ? String(localized: "Last Tab") : String(localized: "Tab \(n)"), #selector(BrowserWindow.selectNumber), "\(n)")
             one.tag = n
@@ -93,7 +94,7 @@ enum MainMenu {
         let help = menu(String(localized: "Help"), [Command.changes.item, Command.problem.item])
         NSApp.helpMenu = help
         let bar = NSMenu()
-        for menu in [app, file, edit, page, history, bookmarks, tabs, window, help] { bar.addItem(.holder(menu.title, menu)) }
+        for menu in [app, file, edit, page, history, bookmarks, profiles, tabs, window, help] { bar.addItem(.holder(menu.title, menu)) }
         return bar
     }
 

@@ -105,11 +105,6 @@ extension BrowserWindow {
         return NSMenu(items + toolbar + (items.isEmpty ? [] : [.separator()]) + [Command.extensions.item(for: self)])
     }
 
-    func profileMenu() -> NSMenu {
-        NSMenu([.sectionHeader(title: profile.name)] + [Command.newWindow, .newPrivateWindow].map { $0.item(for: self) }
-            + [.separator(), Command.deleteData.item(for: self)])
-    }
-
     /// The menu of a tab, which need not be the one in front.
     func menu(for tab: Tab) -> NSMenu {
         func item(_ title: String, _ symbol: String, isEnabled: Bool = true, _ run: @escaping () -> Void) -> NSMenuItem {

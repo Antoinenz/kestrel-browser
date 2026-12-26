@@ -52,6 +52,8 @@ extension Command {
     static var bookmarks: Self { .init(title: String(localized: "Show All Bookmarks"), symbol: "star.square.on.square", action: #selector(AppDelegate.showBookmarks), key: "b", flags: [.command, .option]) }
     static var downloads: Self { .init(title: String(localized: "Open Downloads Folder"), symbol: "folder", action: #selector(AppDelegate.openDownloads), key: "l", flags: [.command, .option]) }
     static var extensions: Self { .init(title: String(localized: "Extensions…"), symbol: "puzzlepiece.extension", action: #selector(AppDelegate.showExtensions)) }
+    static var newProfile: Self { .init(title: String(localized: "New Profile…"), symbol: "person.badge.plus", action: #selector(AppDelegate.newProfile)) }
+    static var profiles: Self { .init(title: String(localized: "Edit Profiles…"), symbol: "person.2", action: #selector(AppDelegate.showProfiles)) }
     static var deleteData: Self { .init(title: String(localized: "Delete Browsing Data…"), symbol: "trash", action: #selector(BrowserWindow.deleteData), key: "\u{8}", flags: [.command, .shift]) }
     static var settings: Self { .init(title: String(localized: "Settings…"), symbol: "gearshape", action: #selector(AppDelegate.showSettings), key: ",") }
     static var updates: Self { .init(title: String(localized: "Check for Updates…"), symbol: "arrow.triangle.2.circlepath", action: #selector(AppDelegate.checkForUpdates)) }

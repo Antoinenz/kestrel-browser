@@ -5,7 +5,6 @@ import WebKit
 final class OpenProfile {
     /// Nothing for private windows, which leave nothing on disk.
     let id: Int64?
-    let name: String
     let core: Core
     /// Where its bookmarks are. Private windows use those of the profile they were opened from.
     let marks: Core
@@ -19,7 +18,7 @@ final class OpenProfile {
     private var refill: Task<Void, Never>?
 
     init(_ info: Profile, storage: Storage, folder: URL) {
-        (id, name) = (info.id, info.name)
+        id = info.id
         core = storage.core(profile: info.id)
         marks = core
         store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
@@ -32,7 +31,7 @@ final class OpenProfile {
     /// For private windows.
     init(marks: Core) {
         self.marks = marks
-        (id, name) = (nil, String(localized: "Private Window"))
+        id = nil
         core = Core()
         store = .nonPersistent()
         icons = Icons(folder: nil)

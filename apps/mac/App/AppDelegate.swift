@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !Settings.restoresTabs || !session.restore() { session.newWindow() }
         sleeper = Sleeper(session: session)
         updater?.start()
+        session.finishDeleting()
         open(waiting)
         waiting = []
         NSApp.activate()
@@ -184,18 +185,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         panels.show("Settings") { SettingsWindow(session: session, updater: updater).window() }
         if let page { (panels.window("Settings")?.contentViewController as? SettingsWindow)?.show(page) }
     }
+    @objc func showProfiles(_ sender: Any?) { openSettings(.profiles) }
+    @objc func newProfile(_ sender: Any?) {
+        Task { if let new = await session.askForNewProfile(in: session.front?.window) { session.show(new) } }
+    }
+    var profileItems: [NSMenuItem] { session?.profileItems(for: session.front) ?? [] }
     @objc func showHistory(_ sender: Any?) { showLibrary(.history, String(localized: "History")) }
     @objc func showBookmarks(_ sender: Any?) { showLibrary(.bookmarks, String(localized: "Bookmarks")) }
     private func showLibrary(_ kind: LibraryView.Kind, _ title: String) {
         // Private windows have no history to show.
-        let profile = session.front.flatMap { $0.profile.id == nil ? nil : $0.profile } ?? session.mainProfile
+        let profile = session.currentProfile, id = profile.id
+        // One that is open may show another profile.
+        if shown[title] != id { panels.close(title) }
+        shown[title] = id
         let view = LibraryView(kind: kind, profile: profile, open: { [weak self] url, inNewTab in
-            self?.inFront { front in
-                if inNewTab { front.open(URLRequest(url: url), from: nil, select: true) } else { front.go(to: url) }
-            }
+            guard let session = self?.session, let info = session.profiles[id] else { return }
+            session.show(info)
+            guard let front = session.front(of: id) else { return }
+            if inNewTab { front.open(URLRequest(url: url), from: nil, select: true) } else { front.go(to: url) }
         }, changed: { [weak self] in self?.session.bookmarksChanged() })
-        panels.show(title, title, size: NSSize(width: 620, height: 640), view)
+        let name = session.profiles.all.count > 1 ? session.profiles[id].map { "\(title) – \($0.name)" } : nil
+        panels.show(title, name ?? title, size: NSSize(width: 620, height: 640), view)
     }
+    /// Whose history and bookmarks are in the windows for them.
+    private var shown: [String: Int64] = [:]
+    /// Before a profile is deleted.
+    func closeLibrary(of profile: Int64) { for (title, id) in shown where id == profile { panels.close(title) } }
     @objc func openDownloads(_ sender: Any?) { NSWorkspace.shared.open(session.downloads.folder) }
 
     private static let home = Bundle.main.object(forInfoDictionaryKey: "Homepage") as? String ?? ""

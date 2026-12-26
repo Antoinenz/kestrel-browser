@@ -23,6 +23,7 @@ final class Checks {
             case "--check-menus": await checks.menus()
             case "--check-extensions": await checks.extensions()
             case "--check-installed": await checks.installedExtensions()
+            case "--check-profiles": await checks.profiles()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -421,6 +422,122 @@ final class Checks {
         await picture(window, "14-fewer-buttons")
         expect(window.omnibox.field.stringValue.hasSuffix("/article"), "the whole address can be shown")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    // MARK: Profiles
+
+    private func profiles() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        if let work = await twoProfiles() { await deleteProfile(work) }
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    /// Nothing of this may be left when its data is deleted, so it has a function of its own. The second profile.
+    private func twoProfiles() async -> Profile? {
+        let app = AppDelegate.shared!, all = session.profiles
+        app.useForChecks(session)
+        let home = session.newWindow(), first = all.all[0]
+        home.window.setContentSize(NSSize(width: 1240, height: 820))
+        func open(_ window: BrowserWindow) async -> Tab {
+            window.go(to: site.appending(path: "article"))
+            let tab = window.selected!
+            await until("a page loads") { tab.title == "Article" && !tab.isLoading }
+            return tab
+        }
+        let homeTab = await open(home)
+        _ = await js(homeTab, "document.cookie = 'who=home; max-age=9999'")
+        home.bookmarkPage(nil)
+        await session.delete(first)
+        expect(all.all.count == 1 && session.windows.count == 1, "the only profile can't be deleted")
+
+        // Another one
+        let ask = Task { await session.askForNewProfile(in: home.window) }
+        await until("a new profile asks for its name") { home.window.attachedSheet != nil }
+        if let sheet = home.window.attachedSheet {
+            func fields(_ view: NSView) -> [NSTextField] { view.subviews.flatMap { [$0].compactMap { $0 as? NSTextField } + fields($0) } }
+            fields(sheet.contentView!).first { $0.isEditable }?.stringValue = " Work "
+            await picture(sheet, "40-new")
+            home.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+        }
+        guard let work = await ask.value else { expect(false, "it is made"); return nil }
+        expect(work.name == "Work" && work.shade != first.shade && all.all.count == 2, "it has the name, and a colour of its own")
+        session.show(work)
+        guard let office = session.front(of: work.id) else { expect(false, "it has a window"); return nil }
+        expect(session.windows.count == 2 && office !== home, "going to it opens a window")
+        session.show(work)
+        expect(session.windows.count == 2, "going to it again doesn't open another")
+        let officeTab = await open(office)
+        expect(await js(officeTab, "return document.cookie") as? String == "", "it doesn't have the other's cookies")
+        expect(await js(homeTab, "return document.cookie") as? String == "who=home", "which still has them")
+        expect(home.isBookmarked && !office.isBookmarked, "bookmarks are apart")
+        _ = await js(officeTab, "document.cookie = 'who=work; max-age=9999'; localStorage.a = 1")
+        home.go(to: site.appending(path: "other"))
+        await until("history is apart") { home.profile.core.recentPages(text: "", limit: 9).count == 2 && office.profile.core.recentPages(text: "", limit: 9).count == 1 }
+
+        // What shows them
+        let menu = office.profileMenu()
+        print("      ", names(menu).joined(separator: " | "))
+        expect(dead(menu).isEmpty && menu.items.filter { $0.state == .on }.map(\.title) == ["Work"], "the menu of the profile button lists both and marks its own")
+        office.window.setContentSize(NSSize(width: 1240, height: 820))
+        await picture(office, "41-work")
+        all.change(work.id, name: "Studio", color: .orange)
+        expect(office.profileMenu().items.contains { $0.title == "Studio" }, "it can be renamed")
+        app.openSettings(.profiles)
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(app.panels.window("Settings")!, "42-settings")
+        app.openSettings(.extensions)
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(app.panels.window("Settings")!, "43-extensions")
+        app.panels.close("Settings")
+
+        // The next start
+        await session.finish()
+        let next = try! Session(folder: folder)
+        expect(next.profiles.all.map(\.name) == [first.name, "Studio"] && next.profiles[work.id]?.shade == .orange, "names and colours come back")
+        let saved = (try? next.storage.windows()) ?? []
+        expect(Set(saved.map(\.profile)) == [first.id, work.id], "and so do the windows of both")
+
+        for info in all.all { session.close(info) }
+        return work
+    }
+    private func deleteProfile(_ work: Profile) async {
+        let first = session.profiles.all[0], app = AppDelegate.shared!
+        // The one before has been finished, but its windows still know it.
+        let old = session
+        defer { withExtendedLifetime(old) {} }
+        session = try! Session(folder: folder)
+        app.useForChecks(session)
+        _ = session.restore()
+        await until("it is still signed in after the restart") { await js(session.front(of: work.id)?.selected, "return document.cookie") as? String == "who=work" }
+        weak let gone = session.newWindow(in: first)
+        let shell = gone!.window
+        shell.close()
+        await until("a closed window is let go") { gone == nil }
+        shell.contentView?.needsLayout = true
+        shell.layoutIfNeeded()
+        await dropWhileWaking(work)
+        let library = URL.libraryDirectory.appending(path: "WebKit/\(Bundle.main.bundleIdentifier!)/WebsiteDataStore/\(work.data.lowercased())")
+        expect(FileManager.default.fileExists(atPath: library.path), "its data is on disk")
+        let info = session.profiles[work.id]!, start = ContinuousClock.now
+        let deleting = Task { await session.delete(info) }
+        await until("deleting it closes its windows at once") { session.windows.map(\.profile.id) == [first.id] }
+        expect(session.profiles.all.map(\.id) == [first.id], "and it is gone from the list")
+        await deleting.value
+        expect(!FileManager.default.fileExists(atPath: library.path), "its data is gone from the disk after \(ContinuousClock.now - start)")
+        session.storage.flush()
+        expect((try? session.storage.removedProfiles())?.isEmpty == true, "nothing is left to do for the next start")
+        expect(session.windows[0].profile.core.recentPages(text: "", limit: 9).count >= 1 && !session.windows[0].profile.marks.bookmarks().isEmpty, "the other profile has kept everything")
+    }
+
+    /// Closes a tab's page in the middle of waking.
+    private func dropWhileWaking(_ profile: Profile) async {
+        let window = session.front(of: profile.id)!, tab = window.selected!
+        window.newTab(nil)
+        tab.sleep()
+        tab.wake()
+        weak let page = tab.webView
+        await until("a sleeping page loads") { page?.url != nil && page?.isLoading == false }
+        tab.cancelWake()
+        await until("closed before it was shown, it is let go") { page == nil }
     }
 
     // MARK: Extensions

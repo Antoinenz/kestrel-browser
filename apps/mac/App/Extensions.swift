@@ -43,7 +43,7 @@ import WebKit
         guard known.contains(where: \.isOn) else { return }
         starting = Task {
             // One after the other, because reading their rules takes a lot of memory.
-            for one in known where one.isOn { await run(one) }
+            for one in known where one.isOn && !Task.isCancelled { await run(one) }
         }
     }
 
@@ -102,6 +102,13 @@ import WebKit
         change(id) { $0.isOn = true }
         if let one = known.first(where: { $0.id == id }) { await run(one) }
     }
+    /// When the profile is deleted.
+    func stop() {
+        starting?.cancel()
+        for context in running.values { try? controller.unload(context) }
+        running = [:]
+    }
+
     /// The tabs that show a page of this extension itself.
     private func pages(of one: Known) -> [(BrowserWindow, Tab)] {
         windows().flatMap { window in window.tabs.filter { $0.url?.scheme == "webkit-extension" && $0.url?.host()?.lowercased() == one.base.uuidString.lowercased() }.map { (window, $0) } }
