@@ -1,4 +1,5 @@
 import AppKit
+import BrowserCore
 
 /// What the user can choose. Kept by macOS under these names; the settings window writes them (SettingsWindow.swift).
 enum Settings {
@@ -7,11 +8,20 @@ enum Settings {
     /// Called once, before anything reads them.
     static func start() {
         UserDefaults.standard.register(defaults: [
-            "restoresTabs": true, "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
+            "restoresTabs": true, "holdsToQuit": true, "searchEngine": "duckduckgo", "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
             "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "showsLinks": true, "showsOutline": true, "showsSites": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
         ])
         dress()
+        chooseEngine()
     }
+
+    /// What it is called.
+    private(set) static var engine = ""
+    static func chooseEngine() {
+        func text(_ name: String) -> String { UserDefaults.standard.string(forKey: name) ?? "" }
+        engine = chooseSearchEngine(id: text("searchEngine"), results: text("searchAddress"), suggestions: text("suggestionsAddress"))
+    }
+
     static func dress() {
         NSApp.appearance = switch Look(rawValue: UserDefaults.standard.string(forKey: "look") ?? "") {
         case .light: NSAppearance(named: .aqua)
@@ -20,6 +30,8 @@ enum Settings {
         }
     }
 
+    /// Whether ⌘Q has to be held down.
+    static var holdsToQuit: Bool { flag("holdsToQuit") }
     static var restoresTabs: Bool { flag("restoresTabs") }
     static var updatesAutomatically: Bool {
         get { flag("updatesAutomatically") }

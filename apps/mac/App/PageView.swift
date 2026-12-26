@@ -57,7 +57,7 @@ final class PageView: WKWebView {
         }
         if let search = find("SearchWeb"), let words = selection, let url = URL(string: browser.profile.core.searchUrl(text: words)) {
             let short = words.count > 24 ? words.prefix(23) + "…" : words
-            put([.action(String(localized: "Search DuckDuckGo for “\(short)”")) { browser.open(URLRequest(url: url), from: tab, select: true) }], for: search)
+            put([.action(String(localized: "Search \(Settings.engine) for “\(short)”")) { browser.open(URLRequest(url: url), from: tab, select: true) }], for: search)
         }
         for (item, next) in zip(menu.items, Array(menu.items.dropFirst()) + [.separator()]) where item.isSeparatorItem && next.isSeparatorItem { menu.removeItem(item) }
     }

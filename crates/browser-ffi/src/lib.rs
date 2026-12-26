@@ -7,15 +7,53 @@ use browser_core::{
     StoreError, address, bangs,
     disk::Disk,
     history::History,
-    omnibox, search, sleep,
+    omnibox,
+    search::{self, Engine},
+    sleep,
     store::{Bookmark, Store},
 };
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 uniffi::setup_scaffolding!();
+
+/// The one the user has chosen, for the whole app. Nothing stands for the default.
+static ENGINE: RwLock<Option<Engine>> = RwLock::new(None);
+
+fn engine() -> Engine {
+    ENGINE.read().unwrap_or_else(PoisonError::into_inner).clone().unwrap_or_default()
+}
+
+#[derive(uniffi::Record)]
+pub struct SearchEngine {
+    pub id: String,
+    pub name: String,
+}
+
+/// The ones the browser knows, the default first.
+#[uniffi::export]
+pub fn search_engines() -> Vec<SearchEngine> {
+    search::built_in().map(|e| SearchEngine { id: e.id, name: e.name }).collect()
+}
+
+/// Searches with this one from now on, and returns its name. One that is not known is described by its two addresses,
+/// with `%s` for the words. If they cannot work, the default takes over.
+#[uniffi::export]
+pub fn choose_search_engine(id: &str, results: &str, suggestions: &str) -> String {
+    let chosen =
+        search::built_in().find(|e| e.id == id).or_else(|| Engine::custom(results, suggestions)).unwrap_or_default();
+    let name = chosen.name.clone();
+    *ENGINE.write().unwrap_or_else(PoisonError::into_inner) = Some(chosen);
+    name
+}
+
+/// Whether an address can be searched with.
+#[uniffi::export]
+pub fn can_search_with(results: &str) -> bool {
+    Engine::custom(results, "").is_some()
+}
 
 #[derive(uniffi::Record)]
 pub struct Destination {
@@ -154,7 +192,7 @@ impl Core {
     /// Where the typed text leads, or nothing for blank text.
     pub fn resolve(&self, text: &str) -> Option<Destination> {
         let to = omnibox::resolve(text)?;
-        let url = to.url();
+        let url = to.url(&engine());
         let (words, site) = match to {
             omnibox::Destination::Address(_) => (String::new(), None),
             omnibox::Destination::Search(words) => (words, None),
@@ -245,7 +283,7 @@ impl Core {
 
     /// The sites that are visited the most, for the new tab page.
     pub fn top_sites(&self, limit: u32) -> Vec<Site> {
-        let sites = self.history().top_sites(limit as usize, now());
+        let sites = self.history().top_sites(limit as usize, now(), &engine());
         sites.into_iter().map(|s| Site { host: s.host, url: s.url }).collect()
     }
 
@@ -301,11 +339,12 @@ impl Core {
 
     /// Where these words are searched for, even if they look like an address or have a bang.
     pub fn search_url(&self, text: &str) -> String {
-        search::results_url(text)
+        engine().results_url(text)
     }
 
-    pub fn search_suggestions_url(&self, text: &str) -> String {
-        search::suggestions_url(text)
+    /// Nothing if the search engine has no suggestions.
+    pub fn search_suggestions_url(&self, text: &str) -> Option<String> {
+        engine().suggestions_url(text)
     }
 
     pub fn parse_search_suggestions(&self, reply: &[u8]) -> Vec<String> {

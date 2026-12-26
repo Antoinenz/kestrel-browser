@@ -60,7 +60,7 @@ final class SuggestionList: NSView {
             // The first one is what Return opens and needs no title, and neither do more of its kind.
             if i > 0, rows[i].kind != rows[i - 1].kind {
                 switch rows[i].kind {
-                case .search: title = String(localized: "Search DuckDuckGo")
+                case .search: title = String(localized: "Search \(Settings.engine)")
                 case .tab: title = String(localized: "Switch to Tab")
                 case .page: title = String(localized: "Bookmarks and History")
                 default: break

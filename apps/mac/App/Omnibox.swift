@@ -141,7 +141,7 @@ final class AddressEditor: NSTextView {
 }
 
 /// The address field and its list. What is known here is ready within the keystroke, and completes the address in the
-/// field. DuckDuckGo's suggestions are added when they arrive.
+/// field. The search engine's suggestions are added when they arrive.
 final class Omnibox: NSObject, NSTextFieldDelegate {
     let field = AddressField()
     let list = SuggestionList()
@@ -155,7 +155,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     var onChange: (() -> Void)?
     /// The address, and whether it goes in a new tab.
     var onGo: ((URL, Bool) -> Void)?
-    /// For checks, so that they do not depend on what DuckDuckGo answers.
+    /// For checks, so that they do not depend on what a search engine answers.
     var isOffline = false
     /// The other tabs of this profile.
     var openTabs: () -> [Tab] = { [] }
@@ -172,7 +172,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     private var typed = ""
     /// What the field held when the rows were made for it, so that a fast Return never uses old ones.
     private var shown = ""
-    /// DuckDuckGo's last suggestions. Those that still fit stay until the next ones are here, so the list keeps calm.
+    /// The search engine's last suggestions. Those that still fit stay until the next ones are here, so the list keeps calm.
     private var suggested: (text: String, words: [String]) = ("", [])
     private var request: Task<Void, Never>?
     private(set) var isEditing = false
@@ -187,7 +187,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         hint.lineBreakMode = .byTruncatingTail
         sign.contentTintColor = .secondaryLabelColor
         list.icon = { [icons] in icons.icon(for: $0) }
-        field.placeholderString = String(localized: "Search DuckDuckGo or type an address")
+        invite()
         field.setAccessibilityLabel(String(localized: "Address"))
         field.font = .systemFont(ofSize: 13)
         field.isBordered = false
@@ -207,7 +207,11 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         field.address = url
         warn()
     }
-    func followSettings() { field.followSettings() }
+    func followSettings() {
+        field.followSettings()
+        invite()
+    }
+    private func invite() { field.placeholderString = String(localized: "Search \(Settings.engine) or type an address") }
     private func warn() {
         guard bang == nil else { return }
         let host = field.address?.host() ?? ""
@@ -223,12 +227,12 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         // Deleting must not bring back what was deleted.
         refresh(completing: typed.count > before.count || !before.hasPrefix(typed))
         request?.cancel()
-        // Words meant for another site are not DuckDuckGo's business, and neither is a whole address.
+        // Words meant for another site are not the search engine's business, and neither is a whole address.
         guard Settings.suggestsSearches, !isOffline, !isPrivate, bang == nil, let first = core.resolve(text: typed), first.isSearch, first.site == nil,
               !rows.contains(where: { $0.kind == .bang }) else { suggested = ("", []); return }
         let text = typed
         request = Task {
-            guard let url = URL(string: core.searchSuggestionsUrl(text: text)),
+            guard let url = core.searchSuggestionsUrl(text: text).flatMap(URL.init(string:)),
                   let (data, _) = try? await OpenProfile.web.data(from: url), !Task.isCancelled, typed == text else { return }
             suggest(core.parseSearchSuggestions(reply: data))
         }
@@ -307,7 +311,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         let row = rows.indices.contains(choice) ? rows[choice] : nil
         let text = switch row?.kind {
         case .site?, .page?, .tab?: row!.text == field.stringValue ? "" : row!.text
-        case .search? where bang == nil: String(localized: "Search DuckDuckGo")
+        case .search? where bang == nil: String(localized: "Search \(Settings.engine)")
         default: ""
         }
         hint.stringValue = text.isEmpty ? "" : "– " + text

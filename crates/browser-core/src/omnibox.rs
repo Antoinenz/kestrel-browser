@@ -1,6 +1,6 @@
 //! Decides whether typed text is an address, a search, or a bang that leads to a site.
 
-use crate::{bangs, search};
+use crate::{bangs, search::Engine};
 use std::net::Ipv4Addr;
 use url::Url;
 
@@ -18,10 +18,10 @@ pub enum Destination {
 
 impl Destination {
     /// The URL to load, whichever kind it is.
-    pub fn url(&self) -> String {
+    pub fn url(&self, engine: &Engine) -> String {
         match self {
             Destination::Address(url) => url.clone(),
-            Destination::Search(query) => search::results_url(query),
+            Destination::Search(query) => engine.results_url(query),
             Destination::Site { url, .. } => url.clone(),
         }
     }
@@ -190,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_search_loads_the_results_page() {
-        assert_eq!(resolve("red kite").unwrap().url(), "https://duckduckgo.com/?q=red+kite");
+        assert_eq!(resolve("red kite").unwrap().url(&Engine::default()), "https://duckduckgo.com/?q=red+kite");
     }
 
     #[test]
@@ -199,11 +199,11 @@ mod tests {
             |words: &str, url: &str| Destination::Site { name: "Wikipedia", words: words.into(), url: url.into() };
         let found = resolve(" red kite !w ").unwrap();
         assert_eq!(found, wikipedia("red kite", "https://wikipedia.org/w/index.php?search=red+kite"));
-        assert_eq!(found.url(), "https://wikipedia.org/w/index.php?search=red+kite");
+        assert_eq!(found.url(&Engine::default()), "https://wikipedia.org/w/index.php?search=red+kite");
         assert_eq!(resolve("!w"), Some(wikipedia("", "https://wikipedia.org/")));
         // An address can be what is searched for.
         assert_eq!(
-            resolve("https://example.com/ !archived").unwrap().url(),
+            resolve("https://example.com/ !archived").unwrap().url(&Engine::default()),
             "https://web.archive.org/web/*/https://example.com/"
         );
     }

@@ -1,6 +1,6 @@
 //! Visited pages and how they rank against typed text. All in memory, filled from the store at start.
 
-use crate::{search, text::fold};
+use crate::{search::Engine, text::fold};
 use memchr::memmem::Finder;
 use std::collections::{HashMap, HashSet};
 
@@ -187,17 +187,16 @@ impl History {
 
     /// The hosts that are visited the most, where a visit counts for less the longer ago it was. Pages with search
     /// results count for nothing, or the search engine would always be the first.
-    pub fn top_sites(&self, limit: usize, now: i64) -> Vec<Site> {
+    pub fn top_sites(&self, limit: usize, now: i64, engine: &Engine) -> Vec<Site> {
         struct Sum<'a> {
             total: f64,
             /// Of the page that counts the most. Its address is one that works, with or without `www.`.
             most: f64,
             url: &'a str,
         }
-        let results = search::results_url("");
         let mut sums: HashMap<&str, Sum> = HashMap::new();
         for Entry { page, .. } in &self.entries {
-            let Some((url, host)) = front(&page.url).filter(|_| !page.url.starts_with(&results)) else { continue };
+            let Some((url, host)) = front(&page.url).filter(|_| !engine.is_results(&page.url)) else { continue };
             let worth = f64::from(page.visits) * recency(page, now);
             let sum = sums.entry(host).or_insert(Sum { total: 0.0, most: 0.0, url });
             sum.total += worth;
@@ -450,7 +449,7 @@ mod tests {
     }
 
     fn sites(h: &History) -> Vec<String> {
-        h.top_sites(3, NOW).into_iter().map(|s| format!("{} {}", s.host, s.url)).collect()
+        h.top_sites(3, NOW, &Engine::default()).into_iter().map(|s| format!("{} {}", s.host, s.url)).collect()
     }
 
     #[test]
@@ -466,12 +465,15 @@ mod tests {
             ("file:///Users/me/a.html", "", 50, 0),
         ]);
         assert_eq!(sites(&h), ["a.nz https://www.a.nz/", "b.nz https://b.nz/", "old.nz https://old.nz/"]);
-        assert_eq!(h.top_sites(9, NOW).len(), 4);
+        assert_eq!(h.top_sites(9, NOW, &Engine::default()).len(), 4);
         assert_eq!(
-            h.top_sites(9, NOW)[3],
+            h.top_sites(9, NOW, &Engine::default())[3],
             Site { host: "localhost:5173".into(), url: "http://localhost:5173/".into() }
         );
-        assert!(h.top_sites(0, NOW).is_empty() && History::default().top_sites(9, NOW).is_empty());
+        assert!(
+            h.top_sites(0, NOW, &Engine::default()).is_empty()
+                && History::default().top_sites(9, NOW, &Engine::default()).is_empty()
+        );
     }
 
     #[test]
