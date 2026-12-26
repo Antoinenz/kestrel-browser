@@ -237,7 +237,8 @@ final class Tab: NSObject {
         let view = owner.webView(for: page.url)
         attach(view)
         if let session = page.session { view.interactionState = session }
-        if view.url == nil { load(page.url, in: view) }
+        // One that was kept ready has a blank page, and so an address.
+        if page.session == nil || view.url == nil { load(page.url, in: view) }
         // Never leave the picture up for good, whatever the page does.
         deadline = Task { try? await Task.sleep(for: .seconds(8)); if !Task.isCancelled { finish() } }
     }
