@@ -41,6 +41,19 @@ pub struct Bang {
 pub struct Page {
     pub url: String,
     pub title: String,
+    /// Seconds since 1970, or 0 if it is only among the bookmarks.
+    pub last_visit: i64,
+    pub is_bookmark: bool,
+}
+
+/// What the start of an address stands for.
+#[derive(uniffi::Record)]
+pub struct Completion {
+    /// What was typed and what follows.
+    pub text: String,
+    pub url: String,
+    /// Empty if the site was only seen from the inside.
+    pub title: String,
 }
 
 /// A page in the history or among the bookmarks.
@@ -111,14 +124,43 @@ impl Core {
     pub fn suggest(&self, text: &str, limit: u32) -> Vec<Page> {
         let (limit, now) = (limit as usize, now());
         let mut pages = self.history().suggest(text, limit, now);
-        if pages.len() < limit {
+        let visited = pages.len();
+        if visited < limit {
             let mut marks = History::default();
             for b in self.marks().iter().filter(|b| !pages.iter().any(|p| p.url == b.url)) {
                 marks.record(&b.url, &b.title, b.added);
             }
-            pages.extend(marks.suggest(text, limit - pages.len(), now));
+            pages.extend(marks.suggest(text, limit - visited, now));
         }
-        pages.into_iter().map(|p| Page { url: p.url, title: p.title }).collect()
+        let marks = self.marks();
+        let page = |(i, p): (usize, browser_core::history::Page)| Page {
+            is_bookmark: marks.iter().any(|b| b.url == p.url),
+            last_visit: if i < visited { p.last_visit } else { 0 },
+            url: p.url,
+            title: p.title,
+        };
+        pages.into_iter().enumerate().map(page).collect()
+    }
+
+    /// The site or page whose address begins with the typed text, from the history and then the bookmarks.
+    pub fn complete(&self, text: &str) -> Option<Completion> {
+        let now = now();
+        let visited = self.history().complete(text, now);
+        let (text, page) = visited.or_else(|| {
+            let mut marks = History::default();
+            for b in self.marks().iter() {
+                // A bookmark says as much as a second visit.
+                let page = browser_core::history::Page {
+                    url: b.url.clone(),
+                    title: b.title.clone(),
+                    visits: 2,
+                    last_visit: b.added,
+                };
+                marks.add(page);
+            }
+            marks.complete(text, now)
+        })?;
+        Some(Completion { text, url: page.url, title: page.title })
     }
 
     pub fn record_visit(&self, url: &str, title: &str) {
@@ -273,6 +315,7 @@ mod tests {
         core.record_visit("https://b.nz/kite", "More kites");
         let found: Vec<_> = core.suggest("kite", 5).into_iter().map(|p| p.url).collect();
         assert_eq!(found, ["https://b.nz/kite", "https://a.nz/kite"]);
+        assert_eq!(core.complete("a.n").map(|c| (c.text, c.url)), Some(("a.nz".into(), "https://a.nz/".into())));
         core.save_bookmark("https://a.nz/kite", "Renamed");
         core.forget_bookmark("https://b.nz/kite");
         assert_eq!((core.bookmarks().len(), core.bookmarks()[0].title.as_str()), (1, "Renamed"));

@@ -102,6 +102,49 @@ impl History {
         false
     }
 
+    /// The site whose address begins with the typed text, or the page once there is something after the slash. With it
+    /// comes the whole text, which starts with what was typed. A site visited only once does not get in the way of a search.
+    pub fn complete(&self, text: &str, now: i64) -> Option<(String, Page)> {
+        let typed = typed_form(text);
+        if typed.is_empty() || !typed.is_ascii() || typed.contains(char::is_whitespace) {
+            return None;
+        }
+        let whole = |rest: &str| format!("{text}{rest}");
+        let found = self.entries.iter().filter(|e| e.address.starts_with(&typed));
+        let score = |e: &Entry| e.weight * recency(&e.page, now);
+        if let Some((_, path)) = typed.split_once('/') {
+            if path.is_empty() {
+                return None;
+            }
+            let best = found.max_by(|a, b| score(a).total_cmp(&score(b)))?;
+            // From the address itself, because upper and lower case matter after the host.
+            let rest = best.page.url.get(best.page.url.len().checked_sub(best.address.len())? + typed.len()..)?;
+            return Some((whole(rest), best.page.clone()));
+        }
+        let mut hosts: HashMap<&str, (f64, u32, &Entry)> = HashMap::new();
+        for e in found {
+            let host = &e.address[..e.address.find(['/', '?', '#']).unwrap_or(e.address.len())];
+            let (sum, visits, best) = hosts.entry(host).or_insert((0.0, 0, e));
+            (*sum, *visits) = (*sum + score(e), *visits + e.page.visits);
+            // The start page says best what the site is called.
+            let is_start = |e: &Entry| e.address.trim_end_matches('/') == host;
+            if (is_start(e), e.page.last_visit) > (is_start(best), best.page.last_visit) {
+                *best = e;
+            }
+        }
+        let (host, (_, visits, best)) =
+            hosts.into_iter().filter(|h| h.1.1 > 1).max_by(|a, b| a.1.0.total_cmp(&b.1.0).then(b.0.cmp(a.0)))?;
+        let is_start = best.address.trim_end_matches('/') == host;
+        let start = best.page.url.len().checked_sub(best.address.len())? + host.len();
+        let page = Page {
+            url: format!("{}/", best.page.url.get(..start)?),
+            title: if is_start { best.page.title.clone() } else { String::new() },
+            visits,
+            last_visit: best.page.last_visit,
+        };
+        Some((whole(&host[typed.len()..]), page))
+    }
+
     pub fn forget(&mut self, is_gone: impl Fn(&Page) -> bool) {
         self.entries.retain(|e| !is_gone(&e.page));
         self.by_url = self.entries.iter().enumerate().map(|(i, e)| (e.page.url.clone(), i)).collect();
@@ -264,6 +307,30 @@ mod tests {
             urls(&h, "news"),
             ["https://news.example/daily", "https://news.example/rare", "https://news.example/old"]
         );
+    }
+
+    #[test]
+    fn the_start_of_a_site_is_completed() {
+        let h = history(&[
+            ("https://www.youtube.com/", "YouTube", 2, 1),
+            ("https://www.youtube.com/watch?v=aB", "Fog", 5, 0),
+            ("https://yours.example/once", "Once", 1, 0),
+            ("http://127.0.0.1:8080/a", "Here", 2, 0),
+        ]);
+        let complete = |text| h.complete(text, NOW).map(|(whole, page)| (whole, page.url, page.title));
+        let site = |whole: &str, url: &str, title: &str| Some((whole.into(), url.into(), title.into()));
+        assert_eq!(complete("you"), site("youtube.com", "https://www.youtube.com/", "YouTube"));
+        assert_eq!(complete("You"), site("Youtube.com", "https://www.youtube.com/", "YouTube"));
+        assert_eq!(complete("www.y"), site("www.youtube.com", "https://www.youtube.com/", "YouTube"));
+        assert_eq!(complete("youtube.com"), site("youtube.com", "https://www.youtube.com/", "YouTube"));
+        assert_eq!(
+            complete("youtube.com/w"),
+            site("youtube.com/watch?v=aB", "https://www.youtube.com/watch?v=aB", "Fog")
+        );
+        assert_eq!(complete("127"), site("127.0.0.1:8080", "http://127.0.0.1:8080/", ""));
+        for text in ["", "yours", "youtube.com/", "you tube", "tube", "é"] {
+            assert_eq!(complete(text), None, "{text}");
+        }
     }
 
     #[test]
