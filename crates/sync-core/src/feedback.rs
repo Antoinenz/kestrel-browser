@@ -14,6 +14,39 @@ const INFO: &[u8] = b"browser feedback 1";
 const EXCHANGE: usize = 1120;
 const EXTRA: usize = 1 + EXCHANGE + 16;
 
+/// What the user has written and agreed to send, word for word, and the pictures they have added.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Report {
+    pub text: String,
+    pub pictures: Vec<Vec<u8>>,
+}
+
+impl Report {
+    /// The text and then the pictures, each after its length.
+    pub fn pack(&self) -> Result<Vec<u8>> {
+        let mut all = Vec::new();
+        for part in [self.text.as_bytes()].into_iter().chain(self.pictures.iter().map(Vec::as_slice)) {
+            all.extend(u32::try_from(part.len()).map_err(|_| Error::TooLarge)?.to_le_bytes());
+            all.extend(part);
+        }
+        Ok(all)
+    }
+
+    pub fn unpack(mut all: &[u8]) -> Result<Self> {
+        let mut parts = Vec::new();
+        while let Some((length, rest)) = all.split_first_chunk::<4>() {
+            let (part, rest) = rest.split_at_checked(u32::from_le_bytes(*length) as usize).ok_or(Error::Format)?;
+            parts.push(part.to_vec());
+            all = rest;
+        }
+        if parts.is_empty() || !all.is_empty() {
+            return Err(Error::Format);
+        }
+        let text = String::from_utf8(parts.remove(0)).map_err(|_| Error::Format)?;
+        Ok(Self { text, pictures: parts })
+    }
+}
+
 /// The private key, for the owner's password manager, and the public one, for the app.
 pub fn key_pair() -> (Zeroizing<Vec<u8>>, Vec<u8>) {
     let (private, public) = XWing::gen_keypair();
@@ -50,6 +83,25 @@ pub fn open(private: &[u8], sealed: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_keeps_its_pictures() {
+        let report = |pictures: &[&[u8]]| Report {
+            text: "Tūī".into(),
+            pictures: pictures.iter().map(|p| p.to_vec()).collect(),
+        };
+        for report in [report(&[]), report(&[b"one"]), report(&[b"one", b"", b"three"]), Report::default()] {
+            let packed = report.pack().unwrap();
+            assert_eq!(Report::unpack(&packed).unwrap(), report);
+            for end in 1..packed.len() {
+                // Cut between two pictures it is a report with fewer of them.
+                assert_ne!(Report::unpack(&packed[..end]), Ok(report.clone()));
+            }
+        }
+        assert_eq!(Report::unpack(b""), Err(Error::Format));
+        assert_eq!(Report::unpack(&[255, 255, 255, 255, 1]), Err(Error::Format));
+        assert_eq!(Report::unpack(&[1, 0, 0, 0, 0xff]), Err(Error::Format), "no text");
+    }
 
     #[test]
     fn only_the_owner_reads_a_report() {

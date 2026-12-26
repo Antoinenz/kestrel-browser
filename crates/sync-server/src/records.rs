@@ -105,8 +105,12 @@ impl App {
         }
         self.limits.hit(format!("feedback {from}"), 5, Duration::from_hours(1))?;
         self.limits.hit("feedback".into(), 200, Duration::from_hours(24))?;
-        let save = "INSERT INTO feedback (day, sealed) VALUES (?, ?)";
-        self.db().execute(save, params![now() / DAY, report.sealed.0])?;
+        let db = self.db();
+        let kept: u64 = db.query_row("SELECT coalesce(sum(length(sealed)), 0) FROM feedback", [], |r| r.get(0))?;
+        if kept + size as u64 > self.config.max_feedback {
+            return Err(Problem::Full.into());
+        }
+        db.execute("INSERT INTO feedback (day, sealed) VALUES (?, ?)", params![now() / DAY, report.sealed.0])?;
         Ok(NOTHING)
     }
 }

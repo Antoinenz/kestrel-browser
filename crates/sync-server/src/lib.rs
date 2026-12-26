@@ -19,7 +19,7 @@ use axum::{
 use data_encoding::BASE64;
 use limits::Limits;
 use mail::Mail;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{
     collections::HashMap,
@@ -56,6 +56,8 @@ pub struct Config {
     pub address_header: Option<String>,
     pub max_bytes: u64,
     pub max_records: u64,
+    /// Of all reports together. Anyone can send some, so they must not fill the disk.
+    pub max_feedback: u64,
 }
 
 pub struct App {
@@ -151,11 +153,10 @@ impl App {
         }
     }
 
-    /// The sealed reports with their numbers and days.
-    pub fn feedback(&self) -> rusqlite::Result<Vec<(i64, i64, Vec<u8>)>> {
-        let db = self.db();
-        let mut query = db.prepare("SELECT id, day, sealed FROM feedback ORDER BY id")?;
-        query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect()
+    /// The first sealed report after a number, with its own number and its day.
+    pub fn feedback(&self, after: i64) -> rusqlite::Result<Option<(i64, i64, Vec<u8>)>> {
+        let next = "SELECT id, day, sealed FROM feedback WHERE id > ? ORDER BY id LIMIT 1";
+        self.db().query_row(next, [after], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()
     }
 
     /// Up to and with this one.
@@ -240,8 +241,7 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<Sock
     let path = parts.uri.path().to_owned();
     // Base64 needs a third more than the bytes.
     let largest = match &path[..] {
-        "/v1/push" => 6 << 20,
-        "/v1/feedback" => 400 << 10,
+        "/v1/push" | "/v1/feedback" => 6 << 20,
         _ => 64 << 10,
     };
     let Ok(body) = to_bytes(body, largest).await else {

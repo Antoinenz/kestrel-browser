@@ -59,6 +59,7 @@ impl Server {
             address_header: Some("x-from".into()),
             max_bytes,
             max_records: 200_000,
+            max_feedback: 16 << 10,
         };
         let app = Arc::new(App::new(&new_secret(), &folder.join("sync.db"), config).unwrap());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -670,13 +671,20 @@ fn feedback_is_for_the_owner_only() {
     assert_eq!(send("Too much", "192.0.2.1"), 429);
     assert_eq!(send("From next door", "2001:db8::1"), 200);
     assert_eq!(post(server.address, "/v1/feedback", br#"{"sealed":"AAAA"}"#, None, "192.0.2.9").unwrap().0, 400);
-    let reports = server.app.feedback().unwrap();
-    let texts: Vec<_> = reports.iter().map(|(_, _, s)| feedback::open(&private, s).unwrap()).collect();
+    let reports = || {
+        let next = |last: &(i64, i64, Vec<u8>)| server.app.feedback(last.0).unwrap();
+        std::iter::successors(server.app.feedback(0).unwrap(), next).collect::<Vec<_>>()
+    };
+    let all = reports();
+    let texts: Vec<_> = all.iter().map(|(_, _, s)| feedback::open(&private, s).unwrap()).collect();
     assert_eq!((texts.len(), &texts[0][..]), (6, &b"The tab bar sings, 0"[..]));
     let files = server.files();
     assert!(!files.windows(7).any(|w| w == b"tab bar") && !files.windows(9).any(|w| w == b"192.0.2.1"));
-    assert_eq!(server.app.forget_feedback(reports[4].0).unwrap(), 5);
-    assert_eq!(server.app.feedback().unwrap().len(), 1);
+    assert_eq!(server.app.forget_feedback(all[4].0).unwrap(), 5);
+    assert_eq!(reports().len(), 1);
+    // Two thousand bytes each, and no more than sixteen thousand of all of them.
+    let codes: Vec<_> = (2..10).map(|i| send("More", &format!("192.0.2.{i}"))).collect();
+    assert_eq!(codes, [200, 200, 200, 200, 200, 200, 200, 413]);
 }
 
 #[test]

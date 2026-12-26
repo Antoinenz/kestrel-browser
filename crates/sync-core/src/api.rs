@@ -8,8 +8,8 @@ use serde_json::Value;
 pub const MAX_RECORDS: usize = 1000;
 /// Of records in one push, before base64.
 pub const MAX_PUSH: usize = 4 << 20;
-/// One report, sealed.
-pub const MAX_FEEDBACK: usize = 256 << 10;
+/// One report with its pictures, sealed.
+pub const MAX_FEEDBACK: usize = 4 << 20;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bytes(pub Vec<u8>);
