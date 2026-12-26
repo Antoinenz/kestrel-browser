@@ -424,7 +424,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         window.contentView = NSView()
         session.closed(self)
     }
+    func windowDidResignKey(_ notification: Notification) { bar.needsLayout = true }
     func windowDidBecomeKey(_ notification: Notification) {
+        bar.needsLayout = true
         session.used(profile)
         home?.refresh()
         profile.extensions?.controller.didFocusWindow(self)

@@ -1,6 +1,7 @@
 //! Platform-independent browser logic. No Apple types and no networking: the app does the
 //! fetching, this crate decides what to fetch and what the answer means.
 
+pub mod address;
 pub mod bangs;
 pub mod disk;
 pub mod history;

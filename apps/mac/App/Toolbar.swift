@@ -5,7 +5,7 @@ import AppKit
 final class Toolbar: NSView {
     private unowned let browser: BrowserWindow
     private var omnibox: Omnibox { browser.omnibox }
-    private let box = NSView()
+    private let box = AddressBox()
     private let back = HoldButton("arrow.backward", String(localized: "Back"))
     private let forward = HoldButton("arrow.forward", String(localized: "Forward"))
     private let reload = HoldButton("arrow.clockwise", String(localized: "Reload"))
@@ -23,8 +23,7 @@ final class Toolbar: NSView {
     init(browser: BrowserWindow) {
         self.browser = browser
         super.init(frame: .zero)
-        box.wantsLayer = true
-        box.layer?.cornerRadius = Look.corner
+        box.field = omnibox.field
         for (button, action) in [(back, #selector(BrowserWindow.pageBack)), (forward, #selector(BrowserWindow.pageForward)),
                                  (reload, #selector(BrowserWindow.reloadOrStop)), (star, #selector(BrowserWindow.bookmarkPage))] {
             (button.target, button.action) = (browser, action)
@@ -152,8 +151,6 @@ final class Toolbar: NSView {
     // MARK: Layout
 
     override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { box.layer?.backgroundColor = Look.fill.cgColor }
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
     }
@@ -173,9 +170,11 @@ final class Toolbar: NSView {
         let start = step * 3 + 4
         lay(box, start, 0, end - 2 - start, row)
 
+        // The list is one piece with the field and has no ring, so there is none while it is open.
+        box.hasRing = omnibox.isEditing && omnibox.list.isHidden && (window?.isKeyWindow == true || Session.isCheck)
         // Only pages have a site and can be bookmarked. While typing, what Return would do is in the place of the site.
         let isPage = browser.selected?.url != nil
-        site.isHidden = !isPage || omnibox.isEditing
+        site.isHidden = !isPage || omnibox.isTyping
         omnibox.sign.isHidden = !site.isHidden
         star.isHidden = !isPage || !Settings.showsStar
         let label = omnibox.site, from: CGFloat = 30, to = box.bounds.width - (star.isHidden ? 10 : 30)
@@ -193,6 +192,30 @@ final class Toolbar: NSView {
         // The suggestions hang down from the address, over the page.
         omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: frame.minY, width: box.frame.width, height: omnibox.list.frame.height)
     }
+}
+
+/// What the address and its buttons lie on. All of it leads to the text, not only the line in the middle.
+final class AddressBox: NSView {
+    weak var field: AddressField?
+    var hasRing = false { didSet { if hasRing != oldValue { needsDisplay = true } } }
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Look.corner
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = Look.fill.cgColor
+        layer?.borderColor = NSColor.controlAccentColor.cgColor
+        layer?.borderWidth = hasRing ? 2 : 0
+    }
+    override func mouseDown(with event: NSEvent) {
+        guard let field else { return }
+        // In a text that is being typed, this places the insertion point.
+        if let editor = field.currentEditor() { editor.mouseDown(with: event) } else { field.mouseDown(with: event) }
+    }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
 }
 
 /// A word in the accent colour, so it is noticed once and not in the way after that.

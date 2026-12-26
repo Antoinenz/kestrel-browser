@@ -158,8 +158,8 @@ private struct AppearancePage: View {
             Choices("New tabs:") { Toggle("Show frequently visited sites and bookmarks", isOn: $showsSites) }
             Divider()
             Choices("Address:") {
-                Toggle("Show the whole address", isOn: $showsWholeAddress)
-                Note("Otherwise only the site, until you click on it.").padding(.leading, 20)
+                Toggle("Always show full addresses", isOn: $showsWholeAddress)
+                Note("Otherwise without https:// and www. until you click into them.").padding(.leading, 20)
             }
             Divider()
             Choices("Show in the toolbar:") {

@@ -4,7 +4,7 @@ mod import;
 mod storage;
 
 use browser_core::{
-    StoreError, bangs,
+    StoreError, address, bangs,
     disk::Disk,
     history::History,
     omnibox, search, sleep,
@@ -27,6 +27,40 @@ pub struct Destination {
     /// The name of the site a bang leads to. Do not ask the search engine for suggestions then, or it
     /// sees the words after all.
     pub site: Option<String>,
+}
+
+/// An address as the address field shows it.
+#[derive(uniffi::Record)]
+pub struct ShownAddress {
+    pub text: String,
+    pub host: Span,
+}
+
+/// A part of a text, counted in UTF-16 as the systems do.
+#[derive(uniffi::Record)]
+pub struct Span {
+    pub start: u32,
+    pub length: u32,
+}
+
+impl Span {
+    fn new(text: &str, part: std::ops::Range<usize>) -> Self {
+        let count = |text: &str| text.encode_utf16().count() as u32;
+        Self { start: count(&text[..part.start]), length: count(&text[part]) }
+    }
+}
+
+/// Short is without the protocol and `www.`.
+#[uniffi::export]
+pub fn show_address(address: &str, is_short: bool) -> ShownAddress {
+    let shown = if is_short { address::short(address) } else { address::whole(address) };
+    ShownAddress { host: Span::new(&shown.text, shown.host), text: shown.text }
+}
+
+/// The name of the site in an address that is being typed.
+#[uniffi::export]
+pub fn site_in(typed: &str) -> Span {
+    Span::new(typed, address::host(typed))
 }
 
 #[derive(uniffi::Record)]

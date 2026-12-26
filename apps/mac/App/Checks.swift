@@ -29,6 +29,7 @@ final class Checks {
             case "--check-import": await checks.importing()
             case "--check-side": await checks.tabsAtTheSide()
             case "--check-typing": await checks.typing()
+            case "--check-address": await checks.address()
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
@@ -179,7 +180,7 @@ final class Checks {
         expect(!window.omnibox.list.isHidden, "typing shows suggestions")
         await picture(window, "8-suggestions")
         window.window.makeFirstResponder(first.webView)
-        expect(window.omnibox.list.isHidden && window.omnibox.field.stringValue == "127.0.0.1", "which go away with the focus")
+        expect(window.omnibox.list.isHidden && window.omnibox.field.stringValue.hasPrefix("127.0.0.1:"), "which go away with the focus")
 
         // Keys that pages keep
         let keys = folder.appending(path: "Keys/check")
@@ -496,7 +497,7 @@ final class Checks {
         UserDefaults.standard.register(defaults: ["showsStar": false, "showsExtensions": false, "showsProfile": false, "showsWholeAddress": true])
         session.followSettings()
         await picture(window, "14-fewer-buttons")
-        expect(window.omnibox.field.stringValue.hasSuffix("/article"), "the whole address can be shown")
+        expect(window.omnibox.field.stringValue.hasPrefix("http://") && window.omnibox.field.stringValue.hasSuffix("/article"), "the whole address can be shown")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
@@ -757,6 +758,108 @@ final class Checks {
         type("you")
         box.suggest(["youtube", "youtube music"])
         await picture(window, "62-light")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    // MARK: The address
+
+    /// The address of a page: at rest, after a click, and after another one into it.
+    private func address() async {
+        defer { try? FileManager.default.removeItem(at: folder); BrowserWindow.clipboard.releaseGlobally() }
+        let (window, board) = windowForClicks(), box = window.omnibox, field = box.field
+        box.isOffline = true
+        await load("article", "Article", in: window)
+        let address = "https://www.youtube.com/shorts/v_VavZhoPW4", short = "youtube.com/shorts/v_VavZhoPW4"
+        // The page behind it says its own address whenever something about it changes, so nothing may be going on any more.
+        await until("the page has finished") { window.selected?.isLoading == false && window.selected?.isReady == true }
+        try? await Task.sleep(for: .seconds(1))
+        box.show(URL(string: address)!)
+        var editor: AddressEditor? { field.currentEditor() as? AddressEditor }
+        var selection: NSRange { editor?.selectedRange() ?? NSRange(location: NSNotFound, length: 0) }
+        var hasRing: Bool { window.window.layoutIfNeeded(); return (field.superview as! AddressBox).hasRing }
+        func place(_ text: String) -> NSPoint {
+            let width = (text as NSString).size(withAttributes: [.font: field.font!]).width
+            return field.convert(NSPoint(x: 2 + width, y: field.bounds.midY), to: nil)
+        }
+        func event(_ kind: NSEvent.EventType, _ at: NSPoint) -> NSEvent {
+            NSEvent.mouseEvent(with: kind, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        /// Presses the button down there, and lets it go at the last place.
+        func click(_ from: NSPoint, _ way: NSPoint...) {
+            for at in way { window.window.postEvent(event(.leftMouseDragged, at), atStart: false) }
+            window.window.postEvent(event(.leftMouseUp, way.last ?? from), atStart: false)
+            let under = window.window.contentView!.superview!.hitTest(from)
+            under?.mouseDown(with: event(.leftMouseDown, from))
+        }
+        func leave() { window.window.makeFirstResponder(window.selected?.webView); box.show(URL(string: address)!) }
+        func color(_ i: Int) -> NSColor? { (editor?.textStorage ?? field.attributedStringValue).attribute(.foregroundColor, at: i, effectiveRange: nil) as? NSColor }
+        let bright = NSColor.labelColor, dim = NSColor.secondaryLabelColor
+
+        expect(field.stringValue == short && color(0) == bright && color(12) == dim, "at rest it is short, and the site stands out")
+        expect(!hasRing, "without a ring")
+        await picture(window, "90-address")
+        let middle = place("youtube.com/sho")
+        click(middle)
+        expect(field.stringValue == short && selection == NSRange(location: 0, length: short.count), "a click selects all of it, as it is \(field.stringValue) \(selection)")
+        expect(hasRing && !box.isTyping && box.sign.isHidden, "with a ring, and the button of the site stays")
+        await picture(window, "91-address-clicked")
+        board.clearContents()
+        expect(editor?.writeSelection(to: board, types: [.string]) == true && board.string(forType: .string) == address, "copying it copies the whole address")
+        click(middle)
+        expect(field.stringValue == address && selection == NSRange(location: 27, length: 0), "a click into it shows the whole address, with the insertion point where it was \(field.stringValue) \(selection)")
+        expect(color(0) == dim && color(8) == bright && color(22) == bright && color(23) == dim && box.sign.isHidden, "with the site standing out")
+        await picture(window, "92-address-whole")
+        click(place("https://www.you"), place("https://www.youtube"))
+        expect(selection == NSRange(location: 15, length: 4), "a part can be selected \(selection)")
+        let kinds = editor?.writablePasteboardTypes ?? []
+        board.declareTypes(kinds, owner: nil)
+        expect(editor?.writeSelection(to: board, types: kinds) == true && board.string(forType: .string) == "tube", "and copied alone \(board.string(forType: .string) ?? "nothing") \(kinds.map(\.rawValue))")
+        editor?.setSelectedRange(NSRange(location: address.count, length: 0))
+        editor?.doCommand(by: #selector(NSResponder.deleteBackward))
+        expect(field.stringValue == String(address.dropLast()) && box.isTyping, "deleting deletes")
+        window.window.layoutIfNeeded()
+        expect(!box.sign.isHidden, "and what Return would do takes the place of the site")
+        leave()
+        expect(field.stringValue == short && !hasRing, "leaving brings the page's address back")
+
+        click(place("you"), place("yout"), place("youtube"))
+        expect(field.stringValue == address && selection == NSRange(location: 15, length: 4), "pulling at once selects a part \(field.stringValue) \(selection)")
+        leave()
+        for (key, at) in [(#selector(NSResponder.moveLeft), 0), (#selector(NSResponder.moveRight), address.count), (#selector(NSResponder.moveToBeginningOfLine), 0), (#selector(NSResponder.moveToEndOfLine), address.count)] {
+            window.openLocation(nil)
+            editor?.doCommand(by: key)
+            expect(field.stringValue == address && selection == NSRange(location: at, length: 0), "\(key) shows the whole address and goes to \(at) \(selection)")
+            leave()
+        }
+        // Below the line of text, but still on the field
+        click(NSPoint(x: middle.x, y: middle.y - 12))
+        expect(selection.length == short.count, "all of the field can be clicked")
+        editor?.insertText("y", replacementRange: NSRange(location: NSNotFound, length: 0))
+        expect(field.stringValue.hasPrefix("y") && box.isTyping, "typing replaces it")
+        leave()
+
+        // Not what is shown, which has no protocol
+        box.show(URL(string: "http://a.example/%E6%9D%B1?q=1")!)
+        expect(field.stringValue == "a.example/東?q=1" && box.site.width > 0, "letters can be read, and a page without encryption says so \(field.stringValue)")
+        var went: URL?
+        let go = box.onGo
+        box.onGo = { url, _ in went = url }
+        window.openLocation(nil)
+        expect(box.site.width > 0, "also after a click")
+        editor?.doCommand(by: #selector(NSResponder.insertNewline))
+        expect(went?.absoluteString == "http://a.example/%E6%9D%B1?q=1", "Return opens the very same page \(went?.absoluteString ?? "")")
+        box.onGo = go
+        leave()
+        box.show(URL(string: "https://a.example/" + String(repeating: "long-", count: 80))!)
+        await picture(window, "93-address-long")
+        window.window.appearance = NSAppearance(named: .aqua)
+        box.show(URL(string: address)!)
+        await picture(window, "94-address-light")
+        box.show(URL(string: "https://www.example.com/")!)
+        expect(field.stringValue == "example.com", "a site alone is only its name")
+        window.newTab(nil)
+        expect(field.stringValue.isEmpty && hasRing && !box.field.isUntouched, "a new tab has none")
+        await picture(window, "95-address-new-tab")
         print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 

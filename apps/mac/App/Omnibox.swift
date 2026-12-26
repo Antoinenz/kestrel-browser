@@ -1,27 +1,142 @@
 import AppKit
 import BrowserCore
 
-/// Shows only the site's name until it is clicked, then the whole address.
+/// At rest it shows the address without what every address has, and the site's name stands out. A click selects all of that
+/// without moving it, and who then clicks into it, or uses the arrow keys, gets the whole address.
 final class AddressField: NSTextField {
-    var address: URL? { didSet { if currentEditor() == nil { stringValue = short } } }
-    var onFocus: ((Bool) -> Void)?
-    private var short: String {
-        guard let address else { return "" }
-        guard !Settings.showsWholeAddress, let host = address.host(), !host.isEmpty else { return address.absoluteString }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    var address: URL? {
+        didSet {
+            guard address != oldValue else { return }
+            if currentEditor() == nil { rest() }
+            // Nobody has done anything with it yet, so it can follow the page.
+            else if isUntouched, isShort, !stringValue.isEmpty { begin() }
+        }
     }
-    func followSettings() { if currentEditor() == nil { stringValue = short } }
+    var onFocus: ((Bool) -> Void)?
+    /// The address of the page is in it, as it was: nothing typed or deleted yet.
+    private(set) var isUntouched = false
+    /// Not all of the address is shown.
+    private var isShort = false
+
+    override class var cellClass: AnyClass? { get { AddressCell.self } set {} }
+    private var editor: AddressEditor? { currentEditor() as? AddressEditor }
+
+    private func shown(isShort: Bool) -> ShownAddress? { address.map { showAddress(address: $0.absoluteString, isShort: isShort) } }
+
+    /// Without the keyboard.
+    private func rest() {
+        (isUntouched, isShort) = (false, false)
+        guard let shown = shown(isShort: !Settings.showsWholeAddress) else { return stringValue = "" }
+        cell?.isScrollable = false
+        let style = NSMutableParagraphStyle()
+        (style.lineBreakMode, style.alignment, style.baseWritingDirection) = (.byTruncatingTail, alignment, baseWritingDirection)
+        let text = NSMutableAttributedString(string: shown.text, attributes: [.font: font!, .paragraphStyle: style, .foregroundColor: NSColor.labelColor])
+        Self.tint(text, shown.host)
+        attributedStringValue = text
+    }
+    func followSettings() { if currentEditor() == nil { rest() } }
+
+    /// Dims what is around the name of the site.
+    private static func tint(_ text: NSMutableAttributedString, _ host: Span?) {
+        let all = NSRange(location: 0, length: text.length)
+        let isPlace = host.map { $0.length > 0 && Int($0.start + $0.length) <= text.length } ?? false
+        text.addAttribute(.foregroundColor, value: isPlace ? NSColor.secondaryLabelColor : .labelColor, range: all)
+        if isPlace, let host { text.addAttribute(.foregroundColor, value: NSColor.labelColor, range: NSRange(location: Int(host.start), length: Int(host.length))) }
+    }
+    /// The same while typing, if the text is an address.
+    func tint(isAddress: Bool) {
+        // Letters that are still being put together have marks of their own.
+        guard let editor, let text = editor.textStorage, !editor.hasMarkedText() else { return }
+        text.beginEditing()
+        Self.tint(text, isAddress ? siteIn(typed: editor.string) : nil)
+        text.endEditing()
+        editor.typingAttributes[.foregroundColor] = NSColor.labelColor
+    }
+
     override func becomeFirstResponder() -> Bool {
-        stringValue = address?.absoluteString ?? ""
+        // Plain, or the text being typed would look like that at rest.
+        stringValue = ""
+        cell?.isScrollable = true
         let done = super.becomeFirstResponder()
-        currentEditor()?.selectAll(nil)
+        begin()
         if done { onFocus?(true) }
         return done
     }
+    private func begin() {
+        isShort = !Settings.showsWholeAddress
+        stringValue = shown(isShort: isShort)?.text ?? ""
+        isUntouched = address != nil
+        editor?.whole = { [weak self] in self.flatMap { $0.isUntouched ? $0.address?.absoluteString : nil } }
+        editor?.onSelect = { [weak self] in self?.selectionChanged() }
+        tint(isAddress: isUntouched)
+        editor?.selectAll(nil)
+    }
+    override func textDidChange(_ notification: Notification) {
+        (isUntouched, isShort) = (false, false)
+        super.textDidChange(notification)
+    }
     override func textDidEndEditing(_ notification: Notification) {
         super.textDidEndEditing(notification)
-        stringValue = short
+        rest()
         onFocus?(false)
+    }
+
+    /// Who wants to change something in the address needs to see all of it.
+    private func selectionChanged() {
+        guard isShort, isUntouched, let editor else { return }
+        let before = editor.string as NSString, at = editor.selectedRange()
+        // Typing moves the insertion point, too, and this hears of it before it hears of the new text.
+        guard at.length < before.length, before as String == shown(isShort: true)?.text, let whole = shown(isShort: false) else { return }
+        isShort = false
+        // What was left out is in front, except for a slash at the end.
+        let host = siteIn(typed: before as String), left = Int(whole.host.start + whole.host.length) - Int(host.start + host.length)
+        let end = (whole.text as NSString).length
+        func moved(_ i: Int) -> Int { i == 0 && at.length == 0 ? 0 : i == before.length ? end : min(i + left, end) }
+        let new = NSRange(location: moved(at.location), length: moved(NSMaxRange(at)) - moved(at.location))
+        stringValue = whole.text
+        tint(isAddress: true)
+        editor.setSelectedRange(new)
+        editor.scrollRangeToVisible(new)
+    }
+
+    /// The first click selects all of it. Pulling selects a part, as in any text.
+    override func mouseDown(with event: NSEvent) {
+        guard currentEditor() == nil, let window else { return super.mouseDown(with: event) }
+        window.makeFirstResponder(self)
+        while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp { return }
+            guard hypot(next.locationInWindow.x - event.locationInWindow.x, next.locationInWindow.y - event.locationInWindow.y) > 3 else { continue }
+            // The editor goes on from where the button went down.
+            window.postEvent(next, atStart: true)
+            editor?.mouseDown(with: event)
+            return
+        }
+    }
+}
+
+private final class AddressCell: NSTextFieldCell {
+    private lazy var editor: AddressEditor = {
+        let editor = AddressEditor()
+        editor.isFieldEditor = true
+        editor.selectedTextAttributes = [.backgroundColor: NSColor.selectedTextBackgroundColor, .foregroundColor: NSColor.selectedTextColor]
+        return editor
+    }()
+    override func fieldEditor(for controlView: NSView) -> NSTextView? { editor }
+}
+
+/// What the address is typed in. Whoever copies all of the address gets it as it is, and not the short one that is shown.
+final class AddressEditor: NSTextView {
+    var whole: () -> String? = { nil }
+    var onSelect: (() -> Void)?
+
+    override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard selectedRange() == NSRange(location: 0, length: (string as NSString).length), let whole = whole() else { return super.writeSelection(to: board, types: types) }
+        board.declareTypes([.string], owner: nil)
+        return board.setString(whole, forType: .string)
+    }
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        if !stillSelecting { onSelect?() }
     }
 }
 
@@ -61,6 +176,8 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     private var suggested: (text: String, words: [String]) = ("", [])
     private var request: Task<Void, Never>?
     private(set) var isEditing = false
+    /// The field holds something else than the address of the page, so what is beside it is about that.
+    var isTyping: Bool { isEditing && !field.isUntouched }
 
     init(core: Core, icons: Icons, isPrivate: Bool) {
         (self.core, self.icons, self.isPrivate) = (core, icons, isPrivate)
@@ -87,7 +204,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
 
     /// The address of the page in front.
     func show(_ url: URL?) {
-        if field.address != url { field.address = url }
+        field.address = url
         warn()
     }
     func followSettings() { field.followSettings() }
@@ -95,13 +212,14 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         guard bang == nil else { return }
         let host = field.address?.host() ?? ""
         let isOpen = field.address?.scheme == "http" && host != "localhost" && !host.hasPrefix("127.") && !host.hasSuffix(".localhost")
-        site.show(isOpen && !isEditing ? String(localized: "Not Secure") : "", isWarning: true)
+        site.show(isOpen && !isTyping ? String(localized: "Not Secure") : "", isWarning: true)
     }
 
     func controlTextDidChange(_ notification: Notification) {
         takeFinishedBang()
         let before = typed
         typed = field.stringValue
+        warn()
         // Deleting must not bring back what was deleted.
         refresh(completing: typed.count > before.count || !before.hasPrefix(typed))
         request?.cancel()
@@ -194,6 +312,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         }
         hint.stringValue = text.isEmpty ? "" : "– " + text
         let isPlace = row.map { $0.kind != .search && $0.kind != .bang } ?? false
+        field.tint(isAddress: field.isUntouched || isPlace)
         sign.image = isPlace ? icons.icon(for: URL(string: row!.url)) ?? Look.symbol("globe", "", size: 12) : Look.symbol("magnifyingglass", "", size: 12)
         onChange?()
     }
@@ -257,7 +376,9 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
-            if let row = shown == field.stringValue && rows.indices.contains(choice) ? rows[choice] : localRows(field.stringValue, completing: false).first {
+            if field.isUntouched, let url = field.address?.absoluteString {
+                go(Row(kind: .go, text: url, url: url), inNewTab: selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
+            } else if let row = shown == field.stringValue && rows.indices.contains(choice) ? rows[choice] : localRows(field.stringValue, completing: false).first {
                 // The second one is Return with Option.
                 go(row, inNewTab: selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
             }
