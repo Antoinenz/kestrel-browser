@@ -31,6 +31,40 @@ pub struct Replica {
     removed: BTreeSet<Id>,
     /// Were on the server before the account key was replaced. If they are not there now, they were deleted.
     old: BTreeSet<Id>,
+    /// Different from what `save` gave last.
+    #[serde(skip)]
+    touched: BTreeSet<Id>,
+}
+
+/// One record as it is kept in a table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub id: Id,
+    /// JSON, or empty if there is only something to remember about it.
+    pub record: String,
+    pub seen: Option<Hash>,
+    pub state: u8,
+}
+
+impl Row {
+    const WAITING: u8 = 1;
+    const REMOVED: u8 = 2;
+    const OLD: u8 = 4;
+
+    /// Then it does not belong in the table.
+    pub fn is_empty(&self) -> bool {
+        self.record.is_empty() && self.seen.is_none() && self.state == 0
+    }
+}
+
+/// The rest of a replica.
+#[derive(Serialize, Deserialize)]
+struct Head {
+    account: Id,
+    epoch: u32,
+    version: u64,
+    device: u32,
+    clock: Clock,
 }
 
 fn hash(version: u64, data: &[u8]) -> Hash {
@@ -60,7 +94,65 @@ impl Replica {
             sent: BTreeSet::new(),
             removed: BTreeSet::new(),
             old: BTreeSet::new(),
+            touched: BTreeSet::new(),
         }
+    }
+
+    /// For a table: a text, and the rows that are different since the last time.
+    pub fn save(&mut self) -> (String, Vec<Row>) {
+        let Self { account, epoch, version, device, clock, .. } = *self;
+        let head = serde_json::to_string(&Head { account, epoch, version, device, clock }).expect("only numbers");
+        let row = |id: Id| {
+            let state = [
+                (self.waiting.contains(&id) || self.sent.contains(&id), Row::WAITING),
+                (self.removed.contains(&id), Row::REMOVED),
+                (self.old.contains(&id), Row::OLD),
+            ];
+            let record = self.records.get(&id).map(|r| String::from_utf8(plain(r)).expect("JSON"));
+            Row {
+                id,
+                record: record.unwrap_or_default(),
+                seen: self.seen.get(&id).copied(),
+                state: state.iter().filter(|(is, _)| *is).map(|(_, bit)| bit).sum(),
+            }
+        };
+        let rows = self.touched.iter().map(|id| row(*id)).collect();
+        self.touched.clear();
+        (head, rows)
+    }
+
+    pub fn load(head: &str, rows: impl IntoIterator<Item = Row>) -> Result<Self> {
+        let head: Head = serde_json::from_str(head).map_err(|_| Error::Format)?;
+        let mut all = Self {
+            account: head.account,
+            epoch: head.epoch,
+            version: head.version,
+            device: head.device,
+            clock: head.clock,
+            records: BTreeMap::new(),
+            seen: BTreeMap::new(),
+            waiting: BTreeSet::new(),
+            sent: BTreeSet::new(),
+            removed: BTreeSet::new(),
+            old: BTreeSet::new(),
+            touched: BTreeSet::new(),
+        };
+        for row in rows {
+            if !row.record.is_empty() {
+                all.records.insert(row.id, serde_json::from_str(&row.record).map_err(|_| Error::Format)?);
+            }
+            if let Some(seen) = row.seen {
+                all.seen.insert(row.id, seen);
+            }
+            for (bit, set) in
+                [(Row::WAITING, &mut all.waiting), (Row::REMOVED, &mut all.removed), (Row::OLD, &mut all.old)]
+            {
+                if row.state & bit != 0 {
+                    set.insert(row.id);
+                }
+            }
+        }
+        Ok(all)
     }
 
     pub fn version(&self) -> u64 {
@@ -69,6 +161,10 @@ impl Replica {
 
     pub fn device(&self) -> u32 {
         self.device
+    }
+
+    pub fn account(&self) -> Id {
+        self.account
     }
 
     /// None if it is deleted or was never there.
@@ -101,6 +197,31 @@ impl Replica {
         self.records.insert(id, record);
         self.waiting.insert(id);
         self.removed.remove(&id);
+        self.touched.insert(id);
+        Ok(id)
+    }
+
+    /// What was there before the first sync, with the times it had: like something that comes from another device, so
+    /// whatever was changed or deleted later stays as it is.
+    pub fn offer(&mut self, keys: &Keys, kind: &str, name: &[&str], fields: &[(&str, Value)], ms: u64) -> Result<Id> {
+        let name: Vec<String> = name.iter().map(|n| n.to_string()).collect();
+        let id = keys.record_id(kind, &name);
+        let time = ms.saturating_mul(1 << 16);
+        let fields = fields.iter().map(|(name, value)| (name.to_string(), Field(value.clone(), time, self.device)));
+        let new = Record { kind: kind.to_owned(), name, fields: fields.collect(), gone: 0 };
+        if plain(&new).len() + 1 + EXTRA > LARGEST {
+            return Err(Error::TooLarge);
+        }
+        self.clock.see(time);
+        let old = self.records.get(&id).cloned().unwrap_or_default();
+        let mut both = old.clone();
+        both.merge(new);
+        if both != old {
+            self.records.insert(id, both);
+            self.waiting.insert(id);
+            self.removed.remove(&id);
+            self.touched.insert(id);
+        }
         Ok(id)
     }
 
@@ -110,12 +231,14 @@ impl Replica {
         if let Some(record) = self.records.get_mut(&id).filter(|r| !r.is_gone()) {
             record.delete(time);
             self.waiting.insert(id);
+            self.touched.insert(id);
         }
     }
 
     /// For many, such as the whole history, and for old ones: leaves nothing behind, also no time. A device that has a
     /// change of its own waiting brings the record back.
     pub fn remove(&mut self, id: Id) {
+        self.touched.insert(id);
         self.records.remove(&id);
         self.waiting.remove(&id);
         if self.seen.contains_key(&id) {
@@ -129,11 +252,12 @@ impl Replica {
         self.check(keys)?;
         self.waiting.append(&mut self.sent);
         // Made and deleted before anyone else saw it.
-        let (records, seen) = (&mut self.records, &self.seen);
+        let (records, seen, touched) = (&mut self.records, &self.seen, &mut self.touched);
         self.waiting.retain(|id| {
             let needed = records.get(id).is_some_and(|r| !r.is_gone() || seen.contains_key(id));
             if !needed {
                 records.remove(id);
+                touched.insert(*id);
             }
             needed
         });
@@ -165,6 +289,7 @@ impl Replica {
 
     pub fn pushed(&mut self, push: &Push) {
         apply(&mut self.seen, push);
+        self.touched.extend(push.records.iter().map(|(id, _)| *id).chain(push.removed.iter().copied()));
         self.version = push.version;
         self.sent.clear();
         for id in &push.removed {
@@ -207,6 +332,7 @@ impl Replica {
         self.version = last.version;
         self.waiting.append(&mut self.sent);
         let mut changed = vec![];
+        self.touched.extend(news.keys().chain(&self.old));
         for (id, record) in news {
             self.old.remove(&id);
             match record {
@@ -249,6 +375,7 @@ impl Replica {
             return Err(Error::Tampered);
         }
         self.waiting.append(&mut self.sent);
+        self.touched.extend(self.records.keys().chain(self.seen.keys()).chain(&self.removed).chain(&self.old));
         let waiting = std::mem::take(&mut self.waiting);
         self.old.clear();
         for (id, record) in std::mem::take(&mut self.records) {
@@ -256,6 +383,7 @@ impl Replica {
                 let new = keys.record_id(&record.kind, &record.name);
                 self.records.insert(new, record);
                 if mine || waiting.contains(&id) { &mut self.waiting } else { &mut self.old }.insert(new);
+                self.touched.insert(new);
             }
         }
         self.removed.clear();
@@ -328,6 +456,25 @@ mod tests {
         }
     }
 
+    /// Through a table that only ever gets the rows that changed.
+    fn reopen(device: &mut Replica, table: &mut BTreeMap<Id, Row>) {
+        let (head, rows) = device.save();
+        for row in rows {
+            if row.is_empty() {
+                table.remove(&row.id);
+            } else {
+                table.insert(row.id, row);
+            }
+        }
+        let before = device.clone();
+        *device = Replica::load(&head, table.values().cloned()).unwrap();
+        let all = |r: &Replica| {
+            let waiting: BTreeSet<Id> = r.waiting.union(&r.sent).copied().collect();
+            (r.records.clone(), r.seen.clone(), waiting, r.removed.clone(), r.old.clone(), r.version, r.clock)
+        };
+        assert_eq!(all(device), all(&before));
+    }
+
     fn start() -> (Keys, Server, Replica, Replica) {
         let keys = Keys::new(Id(random()), 1);
         let (a, b) = (Replica::new(&keys, 1), Replica::new(&keys, 2));
@@ -346,21 +493,26 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             (seed >> 10) % sides
         };
+        let mut tables = [BTreeMap::new(), BTreeMap::new()];
         for step in 0..3000u64 {
-            let device = if roll(2) == 0 { &mut a } else { &mut b };
+            let one = roll(2) as usize;
+            let (device, table) = (if one == 0 { &mut a } else { &mut b }, &mut tables[one]);
             let name = roll(12).to_string();
             let id = keys.record_id("page", std::slice::from_ref(&name));
             // The clocks differ, and one of them jumps around.
             let ms = if device.device == 1 { 1000 + step } else { u64::from(roll(5000)) };
-            match roll(10) {
-                0..5 => {
+            match roll(11) {
+                0 => {
+                    device.offer(&keys, "page", &[&name], &[("title", json!(roll(50)))], ms).unwrap();
+                }
+                1..6 => {
                     device.put(&keys, "page", &[&name], &[("title", json!(roll(50)))], ms).unwrap();
                 }
-                5 => device.delete(id, ms),
-                6 => device.remove(id),
-                7 => server.sync(&keys, device),
+                6 => device.delete(id, ms),
+                7 => device.remove(id),
+                8 => server.sync(&keys, device),
                 // The answer gets lost, or the push does.
-                8 => {
+                9 => {
                     device.pulled(&keys, &[server.give(device.version)]).unwrap();
                     if let Some(push) = device.push(&keys, 1).unwrap()
                         && roll(2) == 0
@@ -369,7 +521,7 @@ mod tests {
                     }
                 }
                 // Saved and read again.
-                _ => *device = serde_json::from_str(&serde_json::to_string(device).unwrap()).unwrap(),
+                _ => reopen(device, table),
             }
             if step % 50 == 0 {
                 for _ in 0..2 {
@@ -460,6 +612,33 @@ mod tests {
     }
 
     #[test]
+    fn what_was_there_before_does_not_beat_what_came_later() {
+        let (keys, mut server, mut a, mut b) = start();
+        a.put(&keys, "bookmark", &["renamed"], &[("title", json!("old"))], 10).unwrap();
+        a.put(&keys, "bookmark", &["renamed"], &[("title", json!("new"))], 50).unwrap();
+        a.put(&keys, "bookmark", &["deleted"], &[("title", json!("x"))], 10).unwrap();
+        server.sync(&keys, &mut a);
+        a.delete(keys.record_id("bookmark", &["deleted".into()]), 60);
+        server.sync(&keys, &mut a);
+        // A new device has the same bookmarks from an import, and one of its own.
+        server.sync(&keys, &mut b);
+        for name in ["renamed", "deleted", "mine"] {
+            b.offer(&keys, "bookmark", &[name], &[("title", json!("old"))], 20).unwrap();
+        }
+        server.sync(&keys, &mut b);
+        server.sync(&keys, &mut a);
+        let mut all = titles(&a);
+        all.sort();
+        assert_eq!(all, ["mine \"old\"", "renamed \"new\""]);
+        assert_eq!(titles(&a), titles(&b));
+        // Added again since it was deleted, so it is back.
+        b.offer(&keys, "bookmark", &["deleted"], &[("title", json!("again"))], 70).unwrap();
+        server.sync(&keys, &mut b);
+        server.sync(&keys, &mut a);
+        assert_eq!(titles(&a).len(), 3);
+    }
+
+    #[test]
     fn many_go_in_several_pushes() {
         let (keys, mut server, mut a, mut b) = start();
         for i in 0..2500 {
@@ -493,15 +672,21 @@ mod tests {
         b.put(&keys, "page", &["added"], &[("title", json!("new"))], 5).unwrap();
         a.delete(keys.record_id("page", &["deleted".into()]), 6);
         server.sync(&keys, &mut a);
+        let mut tables = [BTreeMap::new(), BTreeMap::new()];
+        reopen(&mut a, &mut tables[0]);
+        reopen(&mut b, &mut tables[1]);
 
         let new = Keys::new(keys.account, 2);
         a.rotate(&new, true).unwrap();
+        reopen(&mut a, &mut tables[0]);
         let mut server = Server::default();
         server.sync(&new, &mut a);
         assert_eq!(server.records.len(), 2, "nothing is left of the deleted one");
         assert!(b.pulled(&new, &[server.give(0)]).is_err(), "not without saying so");
         b.rotate(&new, false).unwrap();
+        reopen(&mut b, &mut tables[1]);
         server.sync(&new, &mut b);
+        reopen(&mut b, &mut tables[1]);
         server.sync(&new, &mut a);
         let mut all = titles(&b);
         all.sort();
