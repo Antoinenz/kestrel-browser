@@ -112,11 +112,17 @@ impl Tabs {
 
     /// Opens the tab that was closed last, where it was, and selects it. Returns its id, which is the old one.
     pub fn reopen(&mut self) -> Option<u64> {
-        let Closed { mut tab, index } = self.closed.pop()?;
+        let last = self.closed.last()?.tab.id;
+        self.reopen_one(last).then_some(last)
+    }
+
+    /// The same for any of those that are remembered. False if this one is not.
+    pub fn reopen_one(&mut self, id: u64) -> bool {
+        let Some(at) = self.closed.iter().position(|c| c.tab.id == id) else { return false };
+        let Closed { mut tab, index } = self.closed.remove(at);
         tab.opener = None;
-        let id = tab.id;
         self.insert(index, tab, true);
-        Some(id)
+        true
     }
 
     /// Moves a tab to a place in the list. Pinned and other tabs do not mix.
@@ -291,6 +297,16 @@ mod tests {
         assert_eq!(t.reopen(), Some(2));
         check(&t, &[1, 2, 3, 4], 2);
         assert_eq!(t.reopen(), None);
+    }
+
+    #[test]
+    fn any_closed_tab_can_come_back() {
+        let mut t = tabs(4);
+        t.close(2);
+        t.close(3);
+        assert!(t.reopen_one(2) && !t.reopen_one(2) && !t.reopen_one(4));
+        check(&t, &[1, 2, 4], 2);
+        assert_eq!((t.reopen(), t.reopen()), (Some(3), None));
     }
 
     #[test]

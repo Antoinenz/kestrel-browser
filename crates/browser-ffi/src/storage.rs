@@ -254,6 +254,11 @@ impl TabList {
         self.tabs().reopen()
     }
 
+    /// Brings back this one. False if it is not remembered.
+    pub fn reopen_one(&self, id: u64) -> bool {
+        self.tabs().reopen_one(id)
+    }
+
     pub fn move_to(&self, id: u64, to: u32) {
         self.tabs().move_to(id, to as usize);
     }
@@ -284,6 +289,8 @@ mod tests {
         let profile = storage.add_profile("Home", "store", "").unwrap();
         let core = storage.core(profile.id);
         core.record_visit("https://a.nz/", "Kite");
+        core.record_visit("https://b.nz/1", "Hawk");
+        core.hide_site("b.nz");
         let tab = SavedTab { id: 3, url: "https://a.nz/".into(), title: "Kite".into(), pinned: true, last_seen: 5 };
         storage.save_window(SavedWindow { id: 1, profile: profile.id, selected: Some(3), tabs: vec![tab] });
         storage.save_state(3, vec![1, 2, 3]);
@@ -300,8 +307,17 @@ mod tests {
         assert_eq!(TabList::restore(&windows[0]).selected(), Some(3));
         let core = storage.core(1);
         core.record_visit("https://a.nz/", "");
-        storage.flush();
+        core.wait_for_history();
         assert_eq!(core.suggest("kit", 5)[0].title, "Kite");
+        assert_eq!(
+            core.top_sites(5).iter().map(|s| &s.host[..]).collect::<Vec<_>>(),
+            ["a.nz"],
+            "the other is still hidden"
+        );
+        let version = core.history_version();
+        core.forget_page("https://b.nz/1");
+        core.record_visit("https://b.nz/1", "Hawk");
+        assert!(core.top_sites(5).len() == 2 && core.history_version() > version);
         drop((core, storage));
         std::fs::remove_dir_all(&folder).unwrap();
     }

@@ -66,6 +66,13 @@ const STEPS: &[&str] = &[
     INSERT INTO bookmark SELECT profile, '', url, title, added FROM flat_bookmark;
     DROP TABLE flat_bookmark;
 ",
+    "
+    CREATE TABLE hidden_site (
+        profile INTEGER NOT NULL,
+        host TEXT NOT NULL,
+        PRIMARY KEY (profile, host)
+    ) WITHOUT ROWID;
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,7 +183,7 @@ impl Store {
     pub fn remove_profile(&mut self, id: i64) -> Result<()> {
         let change = self.db.transaction()?;
         change.execute("UPDATE profile SET removed = 1 WHERE id = ?", [id])?;
-        for table in ["page", "bookmark", "window"] {
+        for table in ["page", "hidden_site", "bookmark", "window"] {
             change.execute(&format!("DELETE FROM {table} WHERE profile = ?"), [id])?;
         }
         change.commit()
@@ -213,14 +220,37 @@ impl Store {
 
     /// Forgets pages that were last visited in this time, from `start` up to but not including `end`.
     pub fn forget_pages(&self, profile: i64, start: i64, end: i64) -> Result<usize> {
-        self.db.execute(
+        let gone = self.db.execute(
             "DELETE FROM page WHERE profile = ? AND last_visit >= ? AND last_visit < ?",
             params![profile, start, end],
-        )
+        )?;
+        self.forget_lost_sites(profile)?;
+        Ok(gone)
     }
 
     pub fn forget_page(&self, profile: i64, url: &str) -> Result<()> {
         self.db.execute("DELETE FROM page WHERE profile = ? AND url = ?", params![profile, url])?;
+        self.forget_lost_sites(profile)
+    }
+
+    /// Hosts that the new tab page leaves out.
+    pub fn hidden_sites(&self, profile: i64) -> Result<Vec<String>> {
+        let mut query = self.db.prepare("SELECT host FROM hidden_site WHERE profile = ?")?;
+        query.query_map([profile], |r| r.get(0))?.collect()
+    }
+
+    pub fn hide_site(&self, profile: i64, host: &str) -> Result<()> {
+        self.db.execute("INSERT OR IGNORE INTO hidden_site (profile, host) VALUES (?, ?)", params![profile, host])?;
+        Ok(())
+    }
+
+    /// A hidden host says that someone was there, so it goes with its last page.
+    fn forget_lost_sites(&self, profile: i64) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM hidden_site WHERE profile = ?1 AND NOT EXISTS (SELECT 1 FROM page WHERE profile = ?1
+             AND (instr(url, '://' || host || '/') OR instr(url, '://www.' || host || '/')))",
+            [profile],
+        )?;
         Ok(())
     }
 
@@ -407,6 +437,7 @@ mod tests {
             store
                 .save_bookmark(id, &Bookmark { url: "b".into(), title: String::new(), added: 1, folder: String::new() })
                 .unwrap();
+            store.hide_site(id, "a.nz").unwrap();
             store.save_window(&SavedWindow { profile: id, ..window(id, &[id]) }).unwrap();
         }
         store.remove_profile(work.id).unwrap();
@@ -415,6 +446,7 @@ mod tests {
         assert_eq!((removed[0].name.as_str(), removed[0].color.as_str()), ("Job", "blue"));
         assert_eq!((store.pages(1).unwrap().len(), store.pages(2).unwrap().len()), (1, 0));
         assert_eq!((store.bookmarks(1).unwrap().len(), store.bookmarks(2).unwrap().len()), (1, 0));
+        assert_eq!((store.hidden_sites(1).unwrap().len(), store.hidden_sites(2).unwrap().len()), (1, 0));
         assert_eq!(store.windows().unwrap().iter().map(|w| w.profile).collect::<Vec<_>>(), [1]);
         store.visit(2, "https://late.nz/", "", 1).unwrap();
         store.forget_profile(work.id).unwrap();
@@ -452,6 +484,25 @@ mod tests {
         assert_eq!(store.forget_pages(1, 20, 30).unwrap(), 1);
         assert_eq!(store.pages(1).unwrap().len(), 2);
         assert_eq!(store.pages(2).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_hidden_site_goes_with_its_last_page() {
+        let store = Store::in_memory().unwrap();
+        for (url, time) in [("https://a.nz/1", 10), ("https://www.a.nz/2", 20), ("http://b.nz:80/", 20)] {
+            store.visit(1, url, "", time).unwrap();
+        }
+        for host in ["a.nz", "a.nz", "b.nz:80"] {
+            store.hide_site(1, host).unwrap();
+        }
+        store.hide_site(2, "other.nz").unwrap();
+        store.forget_page(1, "https://a.nz/1").unwrap();
+        assert_eq!(store.hidden_sites(1).unwrap(), ["a.nz", "b.nz:80"]);
+        store.forget_page(1, "https://www.a.nz/2").unwrap();
+        assert_eq!(store.hidden_sites(1).unwrap(), ["b.nz:80"]);
+        store.forget_pages(1, 0, i64::MAX).unwrap();
+        assert!(store.hidden_sites(1).unwrap().is_empty());
+        assert_eq!(store.hidden_sites(2).unwrap().len(), 1, "another profile's stay");
     }
 
     #[test]
@@ -533,6 +584,7 @@ mod tests {
             assert_eq!(store.profiles().unwrap(), [personal], "from version {version}");
             assert_eq!(store.pages(1).unwrap().len(), 1);
             assert_eq!(store.bookmarks(1).unwrap(), []);
+            assert!(store.hidden_sites(1).unwrap().is_empty());
         }
     }
 

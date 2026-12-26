@@ -1,8 +1,8 @@
 //! Visited pages and how they rank against typed text. All in memory, filled from the store at start.
 
-use crate::text::fold;
+use crate::{search, text::fold};
 use memchr::memmem::Finder;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Page {
@@ -11,6 +11,15 @@ pub struct Page {
     pub visits: u32,
     /// Seconds since 1970.
     pub last_visit: i64,
+}
+
+/// Everything at one host, for the new tab page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Site {
+    /// Without `www.`, and with the port if it has one.
+    pub host: String,
+    /// Its front page.
+    pub url: String,
 }
 
 struct Entry {
@@ -27,12 +36,16 @@ struct Entry {
 pub struct History {
     entries: Vec<Entry>,
     by_url: HashMap<String, usize>,
+    /// Hosts that the new tab page leaves out.
+    hidden: HashSet<String>,
+    version: u64,
 }
 
 const DAY: f64 = 86_400.0;
 
 impl History {
     pub fn record(&mut self, url: &str, title: &str, now: i64) {
+        self.version += 1;
         if let Some(&i) = self.by_url.get(url) {
             let entry = &mut self.entries[i];
             entry.page.visits += 1;
@@ -49,6 +62,7 @@ impl History {
 
     /// Adds what was stored to what has been visited since.
     pub fn add(&mut self, page: Page) {
+        self.version += 1;
         if let Some(&i) = self.by_url.get(&page.url) {
             let entry = &mut self.entries[i];
             entry.page.visits += page.visits;
@@ -91,6 +105,7 @@ impl History {
             self.add(page);
             return true;
         };
+        self.version += 1;
         let entry = &mut self.entries[i];
         entry.page.visits = entry.page.visits.max(page.visits);
         entry.weight = weight(entry.page.visits);
@@ -146,8 +161,54 @@ impl History {
     }
 
     pub fn forget(&mut self, is_gone: impl Fn(&Page) -> bool) {
+        self.version += 1;
         self.entries.retain(|e| !is_gone(&e.page));
         self.by_url = self.entries.iter().enumerate().map(|(i, e)| (e.page.url.clone(), i)).collect();
+        // A hidden host says that someone was there, so it goes with its last page.
+        if !self.hidden.is_empty() {
+            let left = self.entries.iter().filter_map(|e| front(&e.page.url).map(|(_, host)| host));
+            self.hidden = left.filter(|h| self.hidden.contains(*h)).map(str::to_owned).collect();
+        }
+    }
+
+    /// Changes whenever anything here does.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn hide(&mut self, host: String) {
+        self.version += 1;
+        self.hidden.insert(host);
+    }
+
+    pub fn hidden(&self) -> impl Iterator<Item = &String> {
+        self.hidden.iter()
+    }
+
+    /// The hosts that are visited the most, where a visit counts for less the longer ago it was. Pages with search
+    /// results count for nothing, or the search engine would always be the first.
+    pub fn top_sites(&self, limit: usize, now: i64) -> Vec<Site> {
+        struct Sum<'a> {
+            total: f64,
+            /// Of the page that counts the most. Its address is one that works, with or without `www.`.
+            most: f64,
+            url: &'a str,
+        }
+        let results = search::results_url("");
+        let mut sums: HashMap<&str, Sum> = HashMap::new();
+        for Entry { page, .. } in &self.entries {
+            let Some((url, host)) = front(&page.url).filter(|_| !page.url.starts_with(&results)) else { continue };
+            let worth = f64::from(page.visits) * recency(page, now);
+            let sum = sums.entry(host).or_insert(Sum { total: 0.0, most: 0.0, url });
+            sum.total += worth;
+            if worth > sum.most {
+                (sum.most, sum.url) = (worth, url);
+            }
+        }
+        let mut best: Vec<_> = sums.into_iter().filter(|(host, _)| !self.hidden.contains(*host)).collect();
+        best.sort_unstable_by(|a, b| b.1.total.total_cmp(&a.1.total).then(a.0.cmp(b.0)));
+        best.truncate(limit);
+        best.into_iter().map(|(host, sum)| Site { host: host.to_owned(), url: format!("{}/", sum.url) }).collect()
     }
 
     pub fn into_pages(self) -> impl Iterator<Item = Page> {
@@ -183,6 +244,18 @@ impl History {
         best.sort_unstable_by(order);
         best.into_iter().map(|(_, i)| self.entries[i].page.clone()).collect()
     }
+}
+
+/// The address of a web page up to its path, and the host in it without `www.`.
+fn front(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    // Never one with a password in it.
+    if host.is_empty() || host.contains('@') {
+        return None;
+    }
+    let end = url.len() - rest.len() + host.len();
+    Some((&url[..end], host.strip_prefix("www.").unwrap_or(host)))
 }
 
 fn typed_form(url: &str) -> String {
@@ -374,6 +447,64 @@ mod tests {
         h.record("https://b.nz/", "", NOW);
         h.record("https://a.nz/", "A", NOW);
         assert_eq!((h.len(), h.recent("a.nz", 1)[0].visits), (2, 1));
+    }
+
+    fn sites(h: &History) -> Vec<String> {
+        h.top_sites(3, NOW).into_iter().map(|s| format!("{} {}", s.host, s.url)).collect()
+    }
+
+    #[test]
+    fn sites_are_ranked_by_all_their_pages() {
+        let h = history(&[
+            ("https://www.a.nz/one", "", 3, 0),
+            ("http://a.nz/two?x=https://b.nz/", "", 2, 0),
+            ("https://b.nz/", "", 4, 0),
+            ("https://old.nz/", "", 9, 90),
+            ("http://localhost:5173/x", "", 1, 0),
+            ("https://duckduckgo.com/?q=kite&ia=web", "", 50, 0),
+            ("https://me:secret@c.nz/", "", 50, 0),
+            ("file:///Users/me/a.html", "", 50, 0),
+        ]);
+        assert_eq!(sites(&h), ["a.nz https://www.a.nz/", "b.nz https://b.nz/", "old.nz https://old.nz/"]);
+        assert_eq!(h.top_sites(9, NOW).len(), 4);
+        assert_eq!(
+            h.top_sites(9, NOW)[3],
+            Site { host: "localhost:5173".into(), url: "http://localhost:5173/".into() }
+        );
+        assert!(h.top_sites(0, NOW).is_empty() && History::default().top_sites(9, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_hidden_site_stays_away_until_its_history_is_deleted() {
+        let mut h =
+            history(&[("https://a.nz/1", "", 3, 5), ("https://www.a.nz/2", "", 1, 0), ("https://b.nz/", "", 1, 0)]);
+        h.hide("a.nz".into());
+        h.record("https://a.nz/1", "", NOW);
+        assert_eq!(sites(&h), ["b.nz https://b.nz/"]);
+        h.forget(|p| p.url == "https://a.nz/1");
+        assert_eq!((sites(&h).len(), h.hidden().count()), (1, 1));
+        h.forget(|p| p.url == "https://www.a.nz/2");
+        assert_eq!(h.hidden().count(), 0);
+        h.record("https://a.nz/1", "", NOW);
+        assert_eq!(sites(&h).len(), 2);
+    }
+
+    #[test]
+    fn every_change_can_be_noticed() {
+        let mut h = History::default();
+        let page = Page { url: "https://a.nz/".into(), title: String::new(), visits: 1, last_visit: 1 };
+        let mut seen = vec![h.version()];
+        h.record("https://a.nz/", "", 1);
+        seen.push(h.version());
+        h.import(page.clone());
+        seen.push(h.version());
+        h.import(Page { url: "https://b.nz/".into(), ..page });
+        seen.push(h.version());
+        h.hide("a.nz".into());
+        seen.push(h.version());
+        h.forget(|_| true);
+        seen.push(h.version());
+        assert!(seen.is_sorted_by(|a, b| a < b), "{seen:?}");
     }
 
     #[test]

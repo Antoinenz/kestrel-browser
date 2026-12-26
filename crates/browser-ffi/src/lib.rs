@@ -74,6 +74,15 @@ impl From<&Bookmark> for KeptPage {
     }
 }
 
+/// All pages at one host.
+#[derive(uniffi::Record)]
+pub struct Site {
+    /// Without `www.`, and with the port if it has one.
+    pub host: String,
+    /// Its front page.
+    pub url: String,
+}
+
 /// How short of memory the system says it is.
 #[derive(uniffi::Enum)]
 pub enum Pressure {
@@ -200,6 +209,31 @@ impl Core {
         self.write(move |store, profile| store.forget_pages(profile, start, i64::MAX).map(drop));
     }
 
+    /// The sites that are visited the most, for the new tab page.
+    pub fn top_sites(&self, limit: u32) -> Vec<Site> {
+        let sites = self.history().top_sites(limit as usize, now());
+        sites.into_iter().map(|s| Site { host: s.host, url: s.url }).collect()
+    }
+
+    /// Leaves it out of the top sites until its history is deleted.
+    pub fn hide_site(&self, host: &str) {
+        self.history().hide(host.to_owned());
+        let host = host.to_owned();
+        self.write(move |store, profile| store.hide_site(profile, &host));
+    }
+
+    /// Changes with the history and the hidden sites.
+    pub fn history_version(&self) -> u64 {
+        self.history().version()
+    }
+
+    /// Until the stored history is there. Not for the main thread.
+    pub fn wait_for_history(&self) {
+        if let Some((disk, _)) = &self.kept {
+            disk.flush();
+        }
+    }
+
     /// The oldest first. A page can be in several folders.
     pub fn bookmarks(&self) -> Vec<KeptPage> {
         self.marks().iter().map(Into::into).collect()
@@ -265,7 +299,9 @@ impl Core {
         disk.run(move |store| {
             let mut stored = History::default();
             store.pages(profile)?.into_iter().for_each(|page| stored.add(page));
+            store.hidden_sites(profile)?.into_iter().for_each(|host| stored.hide(host));
             let mut history = filling.lock().unwrap_or_else(PoisonError::into_inner);
+            history.hidden().for_each(|host| stored.hide(host.clone()));
             std::mem::take(&mut *history).into_pages().for_each(|page| stored.add(page));
             *history = stored;
             Ok(())
