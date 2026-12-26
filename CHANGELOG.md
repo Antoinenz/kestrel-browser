@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- Profiles, each with its own windows, logins, history, bookmarks and extensions. Click the profile button, or go to Settings > Profiles
+- Closed tabs always give their memory back
+- Fixes a rare crash when closing a window
+
 ## 0.2.1
 
 - Starts by itself after a crash, without a question from macOS
