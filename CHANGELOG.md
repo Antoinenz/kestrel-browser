@@ -1,13 +1,10 @@
 # Changelog
 
-## 0.4.0
-
-- Tabs can be a list at the side: Tabs > Show Tabs at the Side, or Settings > Appearance. Drag the edge to make it wider, or so narrow that only the icons are left
-
 ## 0.3.0
 
 - Profiles, each with its own windows, logins, history, bookmarks and extensions. Click the profile button, or go to Settings > Profiles
 - Import bookmarks and history from Chrome, Helium, Arc, Brave, Edge, Firefox, Safari and others, with File > Import from Another Browser
+- Tabs can be a list at the side: Tabs > Show Tabs at the Side, or Settings > Appearance. Drag the edge to make it wider, or so narrow that only the icons are left
 - Closed tabs always give their memory back
 - Fixes a rare crash when closing a window
 
