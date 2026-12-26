@@ -32,6 +32,7 @@ final class Checks {
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
             case "--check-card": await checks.tabCard()
+            case "--check-servers": await checks.servers()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -1424,6 +1425,90 @@ final class Checks {
         }
     }
 
+    // MARK: Servers with a certificate of their own, and names and passwords
+
+    private func servers() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let safe = await TestSite.start(with: Self.identity("One", in: folder)), other = await TestSite.start(with: Self.identity("Two", in: folder))
+        let window = session.newWindow(), tab = window.selected!, certificates = window.profile.certificates
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        NSApp.appearance = NSAppearance(named: .aqua)
+        func texts(_ view: NSView) -> [String] { ((view as? NSTextField)?.stringValue).map { [$0] } ?? view.subviews.filter { !$0.isHidden }.flatMap(texts) }
+        func button(_ title: String, in view: NSView) -> NSButton? { (view as? NSButton).flatMap { $0.title == title && !$0.isHiddenOrHasHiddenAncestor ? $0 : nil } ?? view.subviews.lazy.compactMap { button(title, in: $0) }.first }
+        func refused() -> SecTrust? { if case .failed(_, _, let trust?) = tab.trouble { trust } else { nil } }
+        let page = safe.appending(path: "article")
+
+        window.go(to: page)
+        await until("a server nobody vouches for is not opened") { refused() != nil && !tab.isLoading }
+        expect(texts(window.area).contains("This connection is not private") && tab.url == page, "the reason is there, and the address stays")
+        await picture(window, "90-certificate")
+        window.newTab(nil)
+        window.go(to: URL(string: "http://127.0.0.1:1/")!)
+        await until("a server that is not there is another matter") { if case .failed(_, _, nil) = window.selected!.trouble { true } else { false } }
+        expect(button("Visit Anyway", in: window.area) == nil, "there is nothing to trust then")
+        window.close(window.selected!)
+        await until("back at the first") { window.selected === tab && button("Visit Anyway", in: window.area) != nil }
+        let goOn = button("Visit Anyway", in: window.area)!
+        _ = window.perform(goOn.action!, with: goOn)
+        await until("the user can go on") { tab.trouble == nil && tab.title == "Article" && !tab.isLoading }
+        expect(await js(tab, "return (await fetch('/app')).status") as? Int == 200, "and what the page asks for arrives")
+        let menu = window.siteMenu().items.map(\.title)
+        expect(menu.contains("Certificate Is Not Trusted") && menu.contains("Stop Trusting It"), "the menu of the site does not call it safe \(menu)")
+        expect(Certificates(file: folder.appending(path: "Certificates/\(session.current.data).json")).accepts(tab.webView!.serverTrust!, at: Certificates.place(page)), "this is remembered for the next start")
+
+        // As if this server had the certificate of the first when the user went on to it.
+        let next = other.appending(path: "other")
+        certificates.accept(tab.webView!.serverTrust!, at: Certificates.place(next))
+        window.go(to: next)
+        await until("one whose certificate has changed is asked about again") { refused() != nil }
+        expect(texts(window.area).contains { $0.contains("another certificate") }, "which the page says")
+        await picture(window, "91-certificate-changed")
+        tab.trustServer()
+        await until("it opens then") { tab.trouble == nil && tab.title == "Other" && !tab.isLoading }
+        tab.distrustServer()
+        expect(refused() != nil && !certificates.accepts(refused()!, at: Certificates.place(next)), "the user can change their mind")
+        tab.reload()
+        try? await Task.sleep(for: .milliseconds(500))
+        expect(refused() != nil && !tab.isLoading, "and is asked again at once")
+        window.go(to: page)
+        await until("the other one is still trusted") { tab.trouble == nil && tab.title == "Article" && !tab.isLoading }
+        let hidden = session.newWindow(isPrivate: true)
+        expect(hidden.profile.certificates !== certificates, "private windows know nothing of it")
+        hidden.window.close()
+
+        // Names and passwords
+        func sheet() -> NSWindow? { window.window.attachedSheet }
+        window.go(to: site.appending(path: "secret"))
+        await until("a page can ask for a name and a password") { sheet() != nil }
+        await picture(sheet()!, "92-password")
+        func answer(_ name: String, _ password: String, _ press: NSApplication.ModalResponse) {
+            func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(fields) }
+            let both = fields(sheet()!.contentView!)
+            (both[0].stringValue, both[1].stringValue) = (name, password)
+            window.window.endSheet(sheet()!, returnCode: press)
+        }
+        answer("kea", "wrong", .alertFirstButtonReturn)
+        await until("a wrong one is asked for again") { sheet().map { texts($0.contentView!).contains("The name or password was not right.") } ?? false }
+        answer("kea", "nestor", .alertFirstButtonReturn)
+        await until("the right one opens the page") { tab.title == "Secret" && !tab.isLoading }
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    /// A certificate made just now, that stays out of the keychain.
+    private static func identity(_ name: String, in folder: URL) -> SecIdentity {
+        func openssl(_ words: String...) {
+            let run = Process()
+            (run.executableURL, run.arguments, run.standardError, run.currentDirectoryURL) = (URL(filePath: "/usr/bin/openssl"), words, FileHandle.nullDevice, folder)
+            try! run.run()
+            run.waitUntilExit()
+        }
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", "\(name).key", "-out", "\(name).crt", "-days", "30", "-subj", "/CN=\(name)")
+        openssl("pkcs12", "-export", "-in", "\(name).crt", "-inkey", "\(name).key", "-passout", "pass:check", "-out", "\(name).p12")
+        var items: CFArray?
+        SecPKCS12Import(try! Data(contentsOf: folder.appending(path: "\(name).p12")) as CFData, [kSecImportExportPassphrase: "check", kSecImportToMemoryOnly: true] as CFDictionary, &items)
+        return (items as! [[String: Any]])[0][kSecImportItemIdentity as String] as! SecIdentity
+    }
+
     // MARK: What is said about a tab
 
     private func tabCard() async {
@@ -1796,16 +1881,28 @@ private enum TestSite {
         "/other": "<title>Other</title><style>body{margin:0;background:#0a7a4a;color:#fff;font:40px system-ui;padding:40px}</style>Another page",
         "/app": "<title>App</title>\(look)<div id=s></div><script>setTimeout(()=>s.innerHTML='Ready',100)</script>",
         "/notes": "Some notes",
+        "/secret": "<title>Secret</title>For those who know",
         "/slow": "<title>Slow</title>\(look)\(blocks(9))",
     ]
 
-    static func start() async -> URL {
-        let listener = try! NWListener(using: .tcp, on: .any)
+    static func start(with identity: SecIdentity? = nil) async -> URL {
+        var kind = NWParameters.tcp
+        if let identity {
+            let options = NWProtocolTLS.Options()
+            sec_protocol_options_set_local_identity(options.securityProtocolOptions, sec_identity_create(identity)!)
+            kind = NWParameters(tls: options)
+        }
+        let listener = try! NWListener(using: kind, on: .any)
         listener.newConnectionHandler = { c in
             c.start(queue: .main)
             c.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, _, _ in
                 MainActor.assumeIsolated {
-                    let path = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first?.split(separator: "?").first.map(String.init) ?? ""
+                    let request = String(decoding: data ?? Data(), as: UTF8.self)
+                    if request.hasPrefix("GET /secret"), !request.contains("Basic " + Data("kea:nestor".utf8).base64EncodedString()) {
+                        let head = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"Nest\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                        return c.send(content: Data(head.utf8), completion: .contentProcessed { _ in c.cancel() })
+                    }
+                    let path = request.split(separator: " ").dropFirst().first?.split(separator: "?").first.map(String.init) ?? ""
                     let body = pages[path].map { Data($0.utf8) } ?? files[path], extra = path == "/notes" ? "Content-Disposition: attachment; filename=notes.txt\r\n" : ""
                     let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
                     let all = Data(head.utf8) + (body ?? Data())
@@ -1820,7 +1917,7 @@ private enum TestSite {
             listener.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
             listener.start(queue: .main)
         }
-        return URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!
+        return URL(string: "\(identity == nil ? "http" : "https")://127.0.0.1:\(listener.port!.rawValue)")!
     }
 }
 #endif
