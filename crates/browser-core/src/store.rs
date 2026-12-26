@@ -77,6 +77,15 @@ const STEPS: &[&str] = &[
     ALTER TABLE profile ADD COLUMN photo TEXT NOT NULL DEFAULT '';
     UPDATE profile SET photo = 'account' WHERE id = (SELECT min(id) FROM profile WHERE removed = 0);
 ",
+    "
+    CREATE TABLE sync_record (
+        id BLOB PRIMARY KEY,
+        record TEXT NOT NULL,
+        seen BLOB,
+        state INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE note (name TEXT PRIMARY KEY, text TEXT NOT NULL) WITHOUT ROWID;
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +130,15 @@ pub struct SavedTab {
     pub last_seen: i64,
 }
 
+/// What sync knows about one record. This table belongs to `browser-sync`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncRow {
+    pub id: [u8; 16],
+    pub record: String,
+    pub seen: Option<[u8; 32]>,
+    pub state: u8,
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -152,6 +170,22 @@ impl Store {
             change.commit()?;
         }
         Ok(Self { db })
+    }
+
+    /// All that the job does happens, or nothing. Not for jobs with a transaction of their own.
+    pub fn together<T, E: From<rusqlite::Error>>(
+        &self,
+        job: impl FnOnce(&Self) -> std::result::Result<T, E>,
+    ) -> std::result::Result<T, E> {
+        let change = self.db.unchecked_transaction()?;
+        let done = job(self)?;
+        change.commit()?;
+        Ok(done)
+    }
+
+    /// The same as before if nothing in the file has changed since, by this connection or another.
+    pub fn mark(&self) -> Result<(u64, i64)> {
+        Ok((self.db.total_changes(), self.db.pragma_query_value(None, "data_version", |r| r.get(0))?))
     }
 
     // MARK: Profiles
@@ -218,10 +252,7 @@ impl Store {
 
     pub fn pages(&self, profile: i64) -> Result<Vec<Page>> {
         let mut query = self.db.prepare("SELECT url, title, visits, last_visit FROM page WHERE profile = ?")?;
-        let pages = query.query_map([profile], |r| {
-            Ok(Page { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last_visit: r.get(3)? })
-        })?;
-        pages.collect()
+        query.query_map([profile], page)?.collect()
     }
 
     /// Counts one visit. An empty title leaves the old one.
@@ -241,13 +272,44 @@ impl Store {
             "DELETE FROM page WHERE profile = ? AND last_visit >= ? AND last_visit < ?",
             params![profile, start, end],
         )?;
-        self.forget_lost_sites(profile)?;
+        self.tidy_sites(profile)?;
         Ok(gone)
     }
 
     pub fn forget_page(&self, profile: i64, url: &str) -> Result<()> {
         self.db.execute("DELETE FROM page WHERE profile = ? AND url = ?", params![profile, url])?;
-        self.forget_lost_sites(profile)
+        self.tidy_sites(profile)
+    }
+
+    pub fn page(&self, profile: i64, url: &str) -> Result<Option<Page>> {
+        let mut query =
+            self.db.prepare_cached("SELECT url, title, visits, last_visit FROM page WHERE profile = ? AND url = ?")?;
+        query.query_row(params![profile, url], page).optional()
+    }
+
+    /// The last visited ones, at most so many, that were visited at this time or later.
+    pub fn pages_since(&self, profile: i64, start: i64, limit: u32) -> Result<Vec<Page>> {
+        let mut query = self.db.prepare(
+            "SELECT url, title, visits, last_visit FROM page WHERE profile = ? AND last_visit >= ?
+             ORDER BY last_visit DESC, url LIMIT ?",
+        )?;
+        query.query_map(params![profile, start, limit], page)?.collect()
+    }
+
+    /// Exactly like this from now on.
+    pub fn put_page(&self, profile: i64, page: &Page) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "INSERT OR REPLACE INTO page (profile, url, title, visits, last_visit) VALUES (?, ?, ?, ?, ?)",
+            )?
+            .execute(params![profile, page.url, page.title, page.visits, page.last_visit])?;
+        Ok(())
+    }
+
+    /// One of many. Afterwards `tidy_sites`.
+    pub fn drop_page(&self, profile: i64, url: &str) -> Result<()> {
+        self.db.prepare_cached("DELETE FROM page WHERE profile = ? AND url = ?")?.execute(params![profile, url])?;
+        Ok(())
     }
 
     /// Hosts that the new tab page leaves out.
@@ -262,7 +324,7 @@ impl Store {
     }
 
     /// A hidden host says that someone was there, so it goes with its last page.
-    fn forget_lost_sites(&self, profile: i64) -> Result<()> {
+    pub fn tidy_sites(&self, profile: i64) -> Result<()> {
         self.db.execute(
             "DELETE FROM hidden_site WHERE profile = ?1 AND NOT EXISTS (SELECT 1 FROM page WHERE profile = ?1
              AND (instr(url, '://' || host || '/') OR instr(url, '://www.' || host || '/')))",
@@ -291,6 +353,25 @@ impl Store {
              ON CONFLICT DO UPDATE SET title = ?3",
             params![profile, bookmark.url, bookmark.title, bookmark.added, bookmark.folder],
         )?;
+        Ok(())
+    }
+
+    pub fn bookmark(&self, profile: i64, folder: &str, url: &str) -> Result<Option<Bookmark>> {
+        let mut query =
+            self.db.prepare_cached("SELECT title, added FROM bookmark WHERE profile = ? AND folder = ? AND url = ?")?;
+        let bookmark = query.query_row(params![profile, folder, url], |r| {
+            Ok(Bookmark { url: url.to_owned(), title: r.get(0)?, added: r.get(1)?, folder: folder.to_owned() })
+        });
+        bookmark.optional()
+    }
+
+    /// Exactly like this from now on.
+    pub fn put_bookmark(&self, profile: i64, bookmark: &Bookmark) -> Result<()> {
+        self.db
+            .prepare_cached(
+                "INSERT OR REPLACE INTO bookmark (profile, url, title, added, folder) VALUES (?, ?, ?, ?, ?)",
+            )?
+            .execute(params![profile, bookmark.url, bookmark.title, bookmark.added, bookmark.folder])?;
         Ok(())
     }
 
@@ -392,6 +473,50 @@ impl Store {
         self.db.query_row("SELECT data FROM tab_state WHERE tab = ?", [tab], |r| r.get(0)).optional()
     }
 
+    // MARK: Sync
+
+    /// A text that is kept under a name.
+    pub fn note(&self, name: &str) -> Result<Option<String>> {
+        self.db.query_row("SELECT text FROM note WHERE name = ?", [name], |r| r.get(0)).optional()
+    }
+
+    pub fn set_note(&self, name: &str, text: Option<&str>) -> Result<()> {
+        match text {
+            Some(text) => self.db.execute("INSERT OR REPLACE INTO note (name, text) VALUES (?, ?)", [name, text])?,
+            None => self.db.execute("DELETE FROM note WHERE name = ?", [name])?,
+        };
+        Ok(())
+    }
+
+    pub fn sync_rows(&self) -> Result<Vec<SyncRow>> {
+        let mut query = self.db.prepare("SELECT id, record, seen, state FROM sync_record")?;
+        let rows = query
+            .query_map([], |r| Ok(SyncRow { id: r.get(0)?, record: r.get(1)?, seen: r.get(2)?, state: r.get(3)? }))?;
+        rows.collect()
+    }
+
+    pub fn sync_record(&self, id: &[u8; 16]) -> Result<Option<String>> {
+        let mut query = self.db.prepare_cached("SELECT record FROM sync_record WHERE id = ?")?;
+        query.query_row([id], |r| r.get(0)).optional()
+    }
+
+    pub fn put_sync_row(&self, row: &SyncRow) -> Result<()> {
+        self.db
+            .prepare_cached("INSERT OR REPLACE INTO sync_record (id, record, seen, state) VALUES (?, ?, ?, ?)")?
+            .execute(params![row.id, row.record, row.seen, row.state])?;
+        Ok(())
+    }
+
+    pub fn drop_sync_row(&self, id: &[u8; 16]) -> Result<()> {
+        self.db.prepare_cached("DELETE FROM sync_record WHERE id = ?")?.execute([id])?;
+        Ok(())
+    }
+
+    pub fn drop_sync_rows(&self) -> Result<()> {
+        self.db.execute("DELETE FROM sync_record", [])?;
+        Ok(())
+    }
+
     /// The first tab id that is free. Closed tabs can be opened again under their old id, so the app counts on
     /// from here and does not ask twice.
     pub fn next_tab(&self) -> Result<i64> {
@@ -399,9 +524,45 @@ impl Store {
     }
 }
 
+fn page(r: &rusqlite::Row) -> Result<Page> {
+    Ok(Page { url: r.get(0)?, title: r.get(1)?, visits: r.get(2)?, last_visit: r.get(3)? })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_job_happens_as_a_whole_or_not_at_all() {
+        let store = Store::in_memory().unwrap();
+        let page = |url: &str, last_visit| Page { url: url.into(), title: "A".into(), visits: 7, last_visit };
+        let failed: Result<()> = store.together(|s| {
+            s.put_page(1, &page("https://a.nz/", 5))?;
+            s.set_note("sync", Some("x"))?;
+            Err(rusqlite::Error::InvalidQuery)
+        });
+        assert!(failed.is_err() && store.pages(1).unwrap().is_empty() && store.note("sync").unwrap().is_none());
+        let before = store.mark().unwrap();
+        assert_eq!(store.mark().unwrap(), before, "reading changes nothing");
+        let row = SyncRow { id: [3; 16], record: "{}".into(), seen: Some([4; 32]), state: 1 };
+        let all: Result<_> = store.together(|s| {
+            for (url, last) in [("https://a.nz/", 5), ("https://b.nz/", 9), ("https://c.nz/", 7)] {
+                s.put_page(1, &page(url, last))?;
+            }
+            s.put_page(1, &page("https://a.nz/", 6))?;
+            s.set_note("sync", Some("x"))?;
+            s.put_sync_row(&row)?;
+            s.pages_since(1, 6, 2)
+        });
+        assert_ne!(store.mark().unwrap(), before);
+        assert_eq!(all.unwrap(), [page("https://b.nz/", 9), page("https://c.nz/", 7)]);
+        assert_eq!(store.page(1, "https://a.nz/").unwrap(), Some(page("https://a.nz/", 6)));
+        assert_eq!((store.note("sync").unwrap().as_deref(), store.sync_rows().unwrap()), (Some("x"), vec![row]));
+        assert_eq!(store.sync_record(&[3; 16]).unwrap().as_deref(), Some("{}"));
+        store.drop_sync_row(&[3; 16]).unwrap();
+        store.set_note("sync", None).unwrap();
+        assert!(store.sync_rows().unwrap().is_empty() && store.note("sync").unwrap().is_none());
+    }
 
     fn tab(id: i64) -> SavedTab {
         SavedTab {
@@ -598,7 +759,9 @@ mod tests {
             db.pragma_update(None, "user_version", version as u32).unwrap();
             db.execute_batch("INSERT INTO profile (name, data) VALUES ('Personal', 'x'); INSERT INTO page VALUES (1, 'a', 'A', 1, 1);").unwrap();
             let store = Store::prepare(db).unwrap();
-            let (name, data, photo) = ("Personal".into(), "x".into(), "account".into());
+            // The sixth step gave the first profile the photo of the account.
+            let photo = if version < 6 { "account" } else { "" }.into();
+            let (name, data) = ("Personal".into(), "x".into());
             let personal = Profile { id: 1, name, data, color: String::new(), photo };
             assert_eq!(store.profiles().unwrap(), [personal], "from version {version}");
             assert_eq!(store.pages(1).unwrap().len(), 1);

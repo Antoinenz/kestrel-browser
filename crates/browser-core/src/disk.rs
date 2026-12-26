@@ -42,14 +42,19 @@ impl Disk {
         }
     }
 
-    /// Waits until everything asked for so far is on disk. For quitting.
-    pub fn flush(&self) {
+    /// Does this after everything that was asked for before, and waits for the answer. None if there is no store.
+    pub fn ask<T: Send + 'static>(&self, job: impl FnOnce(&mut Store) -> T + Send + 'static) -> Option<T> {
         let (done, wait) = channel();
-        self.run(move |_| {
-            let _ = done.send(());
+        self.run(move |store| {
+            let _ = done.send(job(store));
             Ok(())
         });
-        let _ = wait.recv();
+        wait.recv().ok()
+    }
+
+    /// Waits until everything asked for so far is on disk. For quitting.
+    pub fn flush(&self) {
+        self.ask(|_| ());
     }
 
     /// What went wrong last, once.

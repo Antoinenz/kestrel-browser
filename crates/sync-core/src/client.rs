@@ -221,17 +221,28 @@ impl<'a> Client<'a> {
 
     // MARK: Records
 
+    /// Whether the server has anything newer. Only a hint: nothing is checked.
+    pub fn has_news(&mut self, keys: &Keys, version: u64) -> Result<bool> {
+        let ask = Pull { epoch: keys.epoch, since: version, after: None };
+        Ok(self.tell::<Pulled>("/v1/pull", &ask)?.version != version)
+    }
+
     /// Fetches, merges and sends, until there is nothing left to do. Gives the records that are different now.
     pub fn sync(&mut self, keys: &Keys, replica: &mut Replica) -> Result<Vec<Id>> {
+        let mut changed = vec![];
+        self.exchange(keys, replica, &mut changed).map(|()| changed)
+    }
+
+    /// Like `sync`. After an error, the replica is good to go on with, and `changed` has what came in before it.
+    pub fn exchange(&mut self, keys: &Keys, replica: &mut Replica, changed: &mut Vec<Id>) -> Result<()> {
         if keys.epoch > replica.epoch() {
             replica.rotate(keys, false)?;
         }
-        let mut changed = vec![];
         for _ in 0..10 {
             changed.extend(self.pull(keys, replica)?);
             loop {
                 let Some(push) = replica.push(keys, now() / 1000)? else {
-                    return Ok(changed);
+                    return Ok(());
                 };
                 match self.tell::<Empty>("/v1/push", &push) {
                     Ok(_) => replica.pushed(&push),

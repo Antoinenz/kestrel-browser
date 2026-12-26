@@ -375,6 +375,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser-sync"
+version = "0.0.0"
+dependencies = [
+ "browser-core",
+ "serde",
+ "serde_json",
+ "sync-core",
+ "sync-server",
+ "tokio",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

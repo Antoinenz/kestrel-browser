@@ -172,6 +172,11 @@ impl Replica {
         self.records.get(&id).filter(|r| !r.is_gone())
     }
 
+    /// It was there, and someone deleted it, one by one.
+    pub fn is_deleted(&self, id: Id) -> bool {
+        self.records.get(&id).is_some_and(Record::is_gone)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (Id, &Record)> {
         self.records.iter().filter(|(_, r)| !r.is_gone()).map(|(id, r)| (*id, r))
     }

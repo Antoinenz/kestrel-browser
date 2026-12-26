@@ -117,6 +117,31 @@ impl History {
         false
     }
 
+    /// Takes over what other devices know about pages. Nothing stands for one that was deleted.
+    pub fn take(&mut self, pages: Vec<(String, Option<Page>)>) {
+        self.version += 1;
+        let mut gone = HashSet::new();
+        for (url, page) in pages {
+            match (page, self.by_url.get(&url)) {
+                (Some(page), Some(&i)) => {
+                    let entry = &mut self.entries[i];
+                    entry.page.visits = entry.page.visits.max(page.visits);
+                    entry.weight = weight(entry.page.visits);
+                    entry.page.last_visit = entry.page.last_visit.max(page.last_visit);
+                    entry.title = fold(&page.title);
+                    entry.page.title = page.title;
+                }
+                (Some(page), None) => self.add(page),
+                (None, _) => {
+                    gone.insert(url);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            self.forget(|p| gone.contains(&p.url));
+        }
+    }
+
     /// The site whose address begins with the typed text, or the page once there is something after the slash. With it
     /// comes the whole text, which starts with what was typed. A site visited only once does not get in the way of a search.
     pub fn complete(&self, text: &str, now: i64) -> Option<(String, Page)> {
