@@ -16,7 +16,7 @@
 | **Vertical**: tabs at the side, left or right, can be collapsed, can open on hover | Done 2026-12-26, on the side where reading starts. Drag its edge to change the width, or make it so narrow that only the icons are left. Not yet: the other side, and opening on hover | 3 |
 | **Frameless mode**: the interface hides and slides in at the edges; toolbar or sidebar can be pinned | Same. Must never delay focusing the address bar | 3 |
 | Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes ([measured](#measured-from-the-pictures)) | 1 |
-| Centred address bar, short address (site name only), load progress bar, each optional | Same | 2 |
+| Centred address bar, short address (site name only), load progress bar, each optional | Same. The progress bar is done 2026-12-26, as a thin line along the top of the page; not optional yet | 2 |
 | Choose which buttons the toolbar shows | Done: star, extensions, profile, and each extension by itself | 2 |
 | Empty new tab page | Differs, done 2026-12-26: frequently visited sites, bookmarks and closed tabs, native ([02](02-instant-new-tab.md#the-new-tab-page)). Settings > Appearance makes it empty again | 1 |
 | Colour themes | Follow the system first | 3 |
@@ -31,6 +31,7 @@
 | Restored tabs load only when opened | Same; they start as sleeping tabs | 1 |
 | Copy URL from the tab menu and with a shortcut; close tabs to the left; mute | Same | 1 |
 | Pinned tabs that are the same in every window, survive closing, and remember their home address; links to other sites open outside the pin | Same | 2 |
+| Tabs slide when they open, close and move | Done 2026-12-26, without ever holding up a key press ([02](02-instant-new-tab.md)). A ring turns in a tab while its page loads | 1 |
 | Tab groups | Already an idea | 3 |
 | Split view: two pages side by side, shown as two half-width tabs | Wanted, low priority. Tear-off covers it until then | after 3 |
 

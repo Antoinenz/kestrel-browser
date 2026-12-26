@@ -4,6 +4,10 @@
 
 - New tabs show the sites you visit often, your first bookmarks and the tabs you closed last. Right-click a site to remove it, or turn this off under Settings > Appearance
 - Opening a tab is much faster when there are hundreds
+- Tabs slide when they open, close and move, and typing never waits for it. Not with Reduce Motion
+- A turning ring in the tab and a thin line above the page show that a page loads
+- Tabs are grey while another window is in front
+- Fixes tabs that stayed highlighted after opening many with the plus button
 
 ## 0.3.0
 
