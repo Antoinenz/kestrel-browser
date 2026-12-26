@@ -91,20 +91,20 @@ From then on every request is signed with the device's key, following RFC 9421: 
 One record per bookmark, folder order, visited page, and later per open tab, setting and extension. What is inside, before sealing, is JSON:
 
 ```json
-{"k": "bookmark", "f": {"url": ["https://a.nz/", 116345856000000000, 71], "title": ["Kites", 116345856000000001, 71]}, "g": 0}
+{"k": "bookmark", "n": ["profile", "Birds", "https://a.nz/"], "f": {"title": ["Kites", 116345856000000001, 71], "added": [1767225600, 116345856000000001, 71]}}
 ```
 
-Each field has its value, when it was set, and on which device. Fields and kinds that an older app does not know are kept and passed on. `g` is when the record was deleted.
+A kind, a name that never changes, and fields, each with its value, when it was set, and on which device. Fields and kinds that an older app does not know are kept and passed on. A deleted record is only `{"g": 116345856000000002}`, the time.
 
-- **Id**: 16 bytes of an HMAC over the kind and what names the thing (for a bookmark its profile, folder and address, as in the `bookmark` table). Two devices that import the same bookmarks get one record, and to the server the ids are random.
+- **Id**: 16 bytes of an HMAC over kind and name (for a bookmark its profile, folder and address, the key of the `bookmark` table), checked when a record is opened. Two devices that import the same bookmarks get one record, and to the server the ids are random.
 - **Size**: filled up to 256, 512, 1024 … bytes, at most 64 KiB (ISO 7816-4 padding), so that a size says little about an address or title.
 - **Sealing**: XChaCha20-Poly1305 with account, epoch, id and version as associated data. A record that is moved to another place, account or version does not open.
 
 ### Merging
 
 - **The later change wins, per field.** Time is a hybrid logical clock: 48 bits of milliseconds and 16 bits that count on. It never goes back, even if the Mac's clock does, and a clock far ahead only makes the others count on from there. The same time on two devices is decided by the device, then by the value, so all devices end up with the same.
-- **Deleting** wipes the fields and leaves a time. Older changes do not bring it back; adding it again does. A record without the fields its kind needs counts as deleted.
-- **Number of visits**: one field per device (`v71`), added up when read, so that visits on two devices at the same time both count.
+- **Deleting** wipes everything and leaves a time. Older changes do not bring it back; later ones do, such as adding it again.
+- **Number of visits**: one field per device (`visits71`), added up when read, so that visits on two devices at the same time both count.
 - **Order**: the `place` field holds a text that sorts between its neighbours (`place::between`), so moving one bookmark changes one record.
 - Bookmarks are not a tree with ids yet but have the names of their folders, so renaming a folder deletes and adds its bookmarks, as in the browser's own table. When the store gets ids for folders, records get them too.
 
