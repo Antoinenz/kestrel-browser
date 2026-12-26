@@ -1,6 +1,6 @@
 # 15 - Sync
 
-Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Two crates, `crates/sync-core` (keys, encryption, merging, messages) and `crates/sync-server` (the service). Nothing is deployed, and the browser does not use them yet.
+Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Two crates, `crates/sync-core` (keys, encryption, merging, messages) and `crates/sync-server` (the service). Both are built and tested on one computer. Nothing is deployed, the browser does not use them yet, and nobody from outside has looked at the design.
 
 ## The promise, and where it ends
 
@@ -44,8 +44,8 @@ The newest stable version of each, looked up on 2026-12-26.
 | `ed25519-dalek` | 3.0.0, 2026-07-06 | dalek. Quarkslab looked at an earlier version in 2019 |
 | `hpke` | 0.15.3, 2026-12-13 | No paid audit, and neither has its `x-wing`. A mistake there would affect feedback, not accounts |
 | `webauthn-rs` | 0.6.3, 2026-12-10 | Reviewed by SUSE. No longer needs OpenSSL. Server only |
-| `getrandom`, `zeroize`, `data-encoding`, `unicode-normalization`, `serde`, `serde_json` | current | |
-| `axum`, `tokio`, `rusqlite` | 0.8.9, 1.55.0, 0.44.0, all 2026 | Server only |
+| `getrandom`, `zeroize`, `data-encoding`, `unicode-normalization`, `serde`, `serde_json` | newest | Small and used everywhere | |
+| `axum`, `tokio`, `rusqlite` | 0.8.9, 1.55.0, 0.44.0, all 2026 | Server only. `rusqlite` is the one the browser has |
 
 Both crates have `unsafe` forbidden.
 
@@ -64,7 +64,7 @@ passkey ─ PRF ─────────────────────�
 - The **recovery code** is 32 letters and digits, and 4 more that catch typing mistakes. It opens its wrap, and signs the sign-in with an Ed25519 key made from it. The server only has the public half. It is used once: the new password comes with a new code.
 - **Forgetting the password without a code means the data is gone.** Sign-up shows the code before the account exists, and goes on only when it was saved, printed, or the user has ticked "If I lose my password and this code, nobody can bring my data back". Every device that is signed in still has everything, and can start a new account.
 - On a Mac the account key and the device key go into the keychain, for this device only.
-- **Rotation**: "This device was stolen" asks for the password, makes a new account key, uploads everything again under it (the next *epoch*), and then switches in one step. The old records are deleted, all other devices are signed out, the recovery code is new, and passkeys no longer open the data until they are set up again. The old key then opens nothing the server has. It is the only thing that uploads everything again.
+- **Rotation**: "This device was stolen" asks for the password, makes a new account key, uploads everything again under it (the next *epoch*), and then switches in one step. The old records are deleted, all other devices are signed out, the recovery code is new, and passkeys no longer open the data until they are set up again. The old key then opens nothing the server has. If another device sends something while this goes on, the server refuses the last step and it starts over, so nothing is lost. It is the only thing that uploads everything again.
 
 ## Signing in
 
@@ -77,12 +77,12 @@ From then on every request is signed with the device's key, following RFC 9421: 
 
 **Sensitive changes** (password, address, second factor, rotation, deleting the account) need a sign-in from the last 10 minutes on the same device.
 
-**Sign-up** sends a code of 8 digits to the address first. An address that already has an account gets an email that says so, and the screen looks the same. **Guessing** is limited to 10 tries in 15 minutes per account and 30 per address of the internet. The devices that are signed in are not affected, so nobody can lock a person out of their own browser.
+**Sign-up** sends a code of 8 digits to the address first. An address that already has an account gets an email that says so, and the screen looks the same. **Guessing** is limited to 10 tries in 15 minutes per account and 30 per internet address. Devices that are signed in have tries of their own, so nobody can lock a person out of a browser they use. A stranger can make a sign-in on a **new** device wait.
 
 ### Second factor and passkeys
 
 - Codes from an app (TOTP, RFC 6238) or a passkey. They protect the **account**: that nobody with the password alone can fetch, change or delete the sealed records. They do **not** protect the encryption: someone who has the database, the server's secret and the password needs no code.
-- The recovery code replaces both password and second factor, and turns the codes off, or a lost phone would lock people out. It has to be kept like a key.
+- The recovery code replaces both password and second factor, and turns codes and passkeys off, or a lost phone would lock people out. It has to be kept like a key.
 - A passkey with PRF can also open the data: it signs in alone, without the password. One without PRF is a second factor only.
 - **The app cannot offer passkeys yet.** macOS gives them to an app only with entitlements that need a paid Apple account ([07](07-risks-and-open-questions.md)). The server part is there and tested with a software passkey. PRF needs macOS 15 or later.
 
@@ -162,7 +162,7 @@ One program, one SQLite file in WAL mode, in its own LXC, listening on the LAN s
 
 | | |
 | --- | --- |
-| `SYNC_SECRET` | Required. From `sync-server secret`: OPAQUE's keys and the key for addresses and codes. **Losing it locks out every password** (recovery codes still work for the data, not for finding the address), so it goes into the password manager and never into the backups |
+| `SYNC_SECRET` | Required. From `sync-server secret`: OPAQUE's keys and the key for addresses and codes. **Losing it locks everybody out of their account**, so it goes into the password manager and never into the backups |
 | `SYNC_DB` | The file, `sync.db` |
 | `SYNC_LISTEN` | `127.0.0.1:7400` |
 | `SYNC_DOMAIN` | For passkeys, such as `sync.example.org` |
@@ -172,8 +172,27 @@ One program, one SQLite file in WAL mode, in its own LXC, listening on the LAN s
 | `SYNC_ADDRESS_HEADER` | `cf-connecting-ip` behind the tunnel. Without it the connection's own address counts |
 
 - **Backups**: nightly like the other services (`VACUUM INTO`, then restic to R2), 30 days. Losing the server is not losing data, since every device has all of it.
+- **Size**, measured on the development Mac with 30,000 made-up pages of history: 15.4 MB of records, a file of 19 MB, so about 630 bytes a page. Sending all of it takes 0.5 s and fetching it 0.3 s without a network in between, one more bookmark 4 ms, a sign-in 0.5 s, nearly all of it Argon2id on the device. The program is 4 MB and uses 4 MB of memory when idle.
+
+| Users | On the disk, at 5,000 to 10,000 pages each | |
+| --- | --- | --- |
+| 1 | 3 to 6 MB | |
+| 100 | 0.3 to 0.6 GB | Any LXC |
+| 10,000 | 30 to 60 GB | Still one SQLite file, but a larger disk, and backups that copy only changes. One push at a time is written, a few ms each |
+
 - **Abuse**: sign-up needs a code from an email; limits as above; bodies have a maximum. Proof of work or Turnstile only if someone makes it necessary. Turnstile would load Cloudflare's script, so proof of work first.
 - **Law**: the owner is an agency under New Zealand's Privacy Act 2020: say what is collected and why, let people see and correct it, keep it safe, and tell the Privacy Commissioner and the people [as soon as practicable, ideally within 72 hours](https://www.privacy.org.nz/responsibilities/privacy-breaches/notify-us/), of a breach that may cause serious harm. If it is offered to people in the EU, the GDPR applies too: a legal basis (the contract), export and deletion, contracts with Cloudflare, 72 hours for a breach ([art. 33](https://gdpr-info.eu/art-33-gdpr/)), and strictly a representative in the EU unless the processing is occasional ([art. 27](https://gdpr-info.eu/art-27-gdpr/)). Encrypted data is still personal data, but a leak of it need not be told to every person ([art. 34](https://gdpr-info.eu/art-34-gdpr/)). A page with a privacy notice is needed before the first stranger signs up. This is not legal advice.
+
+## Connecting the browser
+
+`sync_core::client::Client` has every conversation with the server and takes a function that sends one POST, so the app can use `URLSession`. `Replica` holds the records and what the server has of them.
+
+- `Replica` is in memory as a whole and can be saved as JSON. That is right for bookmarks. For history the same fields should go into tables of the browser's database, and only what changed be read.
+- Off the main thread, all of it. Signing in uses 256 MB for half a second.
+- What is there before the first sync goes in with the times it has, the oldest first. Otherwise old titles would beat newer ones from another device.
+- After `Error::Tampered` or `Error::Sealed`: stop, say so, delete nothing.
+- One device key per account, kept in the keychain with the account key. Its clock may not run backwards for long: a request with an older time than the last one is refused, so keep the last number too, or sign in again with a new key.
+- Not built: the windows for all this, sending the feedback, the 90 days of history, emails in other languages, and deleting unused accounts.
 
 ## For the owner to decide
 
