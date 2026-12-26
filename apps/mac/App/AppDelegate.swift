@@ -154,6 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleSideTabs):
             item.state = Settings.hasTabsAtSide ? .on : .off
             return true
+        case #selector(toggleWholeAddress):
+            item.state = Settings.showsWholeAddress ? .on : .off
+            return true
         case #selector(checkForUpdates): return updater != nil
         default: return true
         }
@@ -183,6 +186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc func toggleSideTabs(_ sender: Any?) {
         Settings.hasTabsAtSide.toggle()
+        session.followSettings()
+    }
+    @objc func toggleWholeAddress(_ sender: Any?) {
+        Settings.showsWholeAddress.toggle()
         session.followSettings()
     }
 

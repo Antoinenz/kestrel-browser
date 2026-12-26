@@ -27,7 +27,10 @@ enum Settings {
     }
     static var suggestsSearches: Bool { flag("suggestsSearches") }
     static var suggestsHistory: Bool { flag("suggestsHistory") }
-    static var showsWholeAddress: Bool { flag("showsWholeAddress") }
+    static var showsWholeAddress: Bool {
+        get { flag("showsWholeAddress") }
+        set { UserDefaults.standard.set(newValue, forKey: "showsWholeAddress") }
+    }
     static var showsStar: Bool { flag("showsStar") }
     static var showsExtensions: Bool { flag("showsExtensions") }
     static var showsProfile: Bool { flag("showsProfile") }

@@ -47,7 +47,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     var onSwitch: ((UInt64) -> Void)?
     /// The user is done here and wants to be back in the page.
     var onLeave: (() -> Void)?
-    private let core: Core
+    let core: Core
     private let icons: Icons
     /// What is typed there is nobody's business.
     private let isPrivate: Bool
