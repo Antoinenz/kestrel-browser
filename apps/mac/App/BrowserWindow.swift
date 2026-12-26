@@ -348,6 +348,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         }
         for tab in all.values { tab.drop() }
         (all, tabs, selected) = ([:], [], nil)
+        // AppKit can keep the window for a moment longer than this object, and must not lay out views that need it.
+        window.contentView = NSView()
         session.closed(self)
     }
     func windowDidBecomeKey(_ notification: Notification) { profile.extensions?.controller.didFocusWindow(self) }
