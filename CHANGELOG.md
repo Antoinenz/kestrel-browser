@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.1
+
+- Fixes Relaunch Now after looking for updates, which got stuck instead of updating. **Coming from 0.5.0 or older, quit the browser once with ⌘Q instead**: that installs the update
+- Looking for updates while one is already being downloaded waits for it, instead of saying that you have the newest version
+
 ## 0.5.0
 
 - Hold the back or forward button down, or right-click it, to go to any page before or after this one
