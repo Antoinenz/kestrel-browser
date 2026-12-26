@@ -524,6 +524,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     func followSettings() {
         bar.followSettings()
         omnibox.followSettings()
+        area.followSettings()
         home?.refresh()
         placeTabs()
     }

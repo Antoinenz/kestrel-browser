@@ -8,7 +8,7 @@ enum Settings {
     static func start() {
         UserDefaults.standard.register(defaults: [
             "restoresTabs": true, "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
-            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "showsSites": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
+            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "showsLinks": true, "showsOutline": true, "showsSites": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
         ])
         dress()
     }
@@ -34,6 +34,10 @@ enum Settings {
     static var showsStar: Bool { flag("showsStar") }
     static var showsExtensions: Bool { flag("showsExtensions") }
     static var showsProfile: Bool { flag("showsProfile") }
+    /// Where the link under the pointer leads.
+    static var showsLinks: Bool { flag("showsLinks") }
+    /// A thin line around the page.
+    static var showsOutline: Bool { flag("showsOutline") }
     /// On new tabs.
     static var showsSites: Bool { flag("showsSites") }
     static var hasTabsAtSide: Bool {

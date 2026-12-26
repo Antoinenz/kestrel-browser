@@ -104,6 +104,8 @@ final class OpenProfile {
         c.applicationNameForUserAgent = Self.safari
         c.userContentController.addUserScript(WKUserScript(source: Place.watch, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
         c.userContentController.add(PageWatcher(), contentWorld: .defaultClient, name: "touched")
+        let add = Selector(("_addUserStyleSheet:"))
+        if let slim = Self.slimBar, c.userContentController.responds(to: add) { c.userContentController.perform(add, with: slim) }
         // For Inspect Element in the context menu.
         if c.preferences.responds(to: Selector(("_setDeveloperExtrasEnabled:"))) { c.preferences.setValue(true, forKey: "developerExtrasEnabled") }
         return dress(PageView(frame: NSRect(x: 0, y: 0, width: 1200, height: 750), configuration: c))
@@ -119,6 +121,16 @@ final class OpenProfile {
         view.allowsMagnification = true
         return view
     }
+
+    /// A slim scrollbar beside the page, unless the page asks for another. For those with a mouse, whose bars are always
+    /// there. WebKit has no public way to add the user's own style.
+    private static let slimBar: AnyObject? = {
+        let start = Selector(("initWithSource:forMainFrameOnly:"))
+        guard let kind = NSClassFromString("_WKUserStyleSheet") as? NSObject.Type, kind.instancesRespond(to: start),
+              let make = class_getMethodImplementation(kind, start), let empty = (kind as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue() else { return nil }
+        typealias Make = @convention(c) (AnyObject, Selector, NSString, Bool) -> Unmanaged<AnyObject>
+        return unsafeBitCast(make, to: Make.self)(empty, start, ":root { scrollbar-width: thin }", true).takeRetainedValue()
+    }()
 
     /// Sites look for this and otherwise send pages for old or unknown browsers. Safari's version is macOS's.
     private static let safari: String = {

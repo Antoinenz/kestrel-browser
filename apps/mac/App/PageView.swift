@@ -3,6 +3,9 @@ import WebKit
 /// A web view with the browser's own context menu. WebKit makes the menu and knows what was clicked; this changes the
 /// items that mean something else in a browser with tabs, and adds the browser's own to a click on the page itself.
 final class PageView: WKWebView {
+    /// With this, WebKit ends the scrollbars where the page's corners begin to curve.
+    @available(macOS 27, *) override var cornerConfiguration: NSViewCornerConfiguration? { .corners(radius: .containerConcentric(Look.corner)) }
+
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)
         arrange(menu)

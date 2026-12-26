@@ -136,6 +136,8 @@ private struct AppearancePage: View {
     @AppStorage("showsStar") private var showsStar = true
     @AppStorage("showsExtensions") private var showsExtensions = true
     @AppStorage("showsProfile") private var showsProfile = true
+    @AppStorage("showsLinks") private var showsLinks = true
+    @AppStorage("showsOutline") private var showsOutline = true
 
     var body: some View {
         Page {
@@ -159,7 +161,12 @@ private struct AppearancePage: View {
             Divider()
             Choices("Address:") {
                 Toggle("Always show full addresses", isOn: $showsWholeAddress)
-                Note("Otherwise without https:// and www. until you click into them.").padding(.leading, 20)
+                Note("Otherwise they are short until you click into them.").padding(.leading, 20)
+            }
+            Divider()
+            Choices("Page:") {
+                Toggle("Show where a link leads when pointing at it", isOn: $showsLinks)
+                Toggle("Draw a thin line around the page", isOn: $showsOutline)
             }
             Divider()
             Choices("Show in the toolbar:") {
@@ -168,7 +175,7 @@ private struct AppearancePage: View {
                 Toggle("Profile", isOn: $showsProfile)
             }
         }
-        .onChange(of: [tabsAtSide, showsSites, showsWholeAddress, showsStar, showsExtensions, showsProfile]) { session.followSettings() }
+        .onChange(of: [tabsAtSide, showsSites, showsWholeAddress, showsStar, showsExtensions, showsProfile, showsLinks, showsOutline]) { session.followSettings() }
         .onChange(of: look) { Settings.dress() }
     }
 }

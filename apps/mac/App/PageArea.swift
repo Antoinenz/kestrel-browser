@@ -5,7 +5,7 @@ import WebKit
 final class PageArea: NSView {
     private let cover = NSView()
     private var shown: Picture?
-    private let link = LinkLabel()
+    private let link = LinkPreview()
     let line = LoadLine()
     var onTouch: (() -> Void)?
 
@@ -15,7 +15,6 @@ final class PageArea: NSView {
         // That of the window less the gap, before macOS 27 can say it.
         layer?.cornerRadius = if #available(macOS 26, *) { 13 } else { Look.corner }
         layer?.masksToBounds = true
-        layer?.borderWidth = 1
         cover.wantsLayer = true
         cover.layer?.contentsGravity = .topLeft
         cover.layer?.isOpaque = true
@@ -23,6 +22,7 @@ final class PageArea: NSView {
         addSubview(line)
         line.layer?.zPosition = 1
         cover.layer?.zPosition = 2
+        followSettings()
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
@@ -47,18 +47,29 @@ final class PageArea: NSView {
         addSubview(view, positioned: where_, relativeTo: nil)
     }
 
+    func followSettings() {
+        layer?.borderWidth = Settings.showsOutline ? 1 : 0
+        if !Settings.showsLinks { showLink(nil) }
+    }
+
     /// Where the link under the pointer leads.
     func showLink(_ url: URL?) {
-        link.stringValue = url?.absoluteString ?? ""
-        guard url != nil else { return link.removeFromSuperview() }
-        addSubview(link, positioned: .above, relativeTo: nil)
+        guard let url, Settings.showsLinks else { return link.removeFromSuperview() }
+        link.label.stringValue = url.absoluteString
+        if link.superview == nil { addSubview(link, positioned: .above, relativeTo: nil) }
         needsLayout = true
     }
+    /// Set by the checks, because the real pointer is the user's.
+    var pointer: () -> NSPoint? = { nil }
     override func layout() {
         super.layout()
         lay(line, 0, 0, bounds.width, 3)
-        let size = link.intrinsicContentSize
-        lay(link, 6, bounds.height - size.height - 6, min(size.width, bounds.width * 0.6), size.height)
+        guard link.superview === self else { return }
+        // In the corner, so the page's own curve is that of the preview too. In the other one if the link itself is there.
+        let size = link.size, width = min(size.width, bounds.width * 0.6).rounded(.up), top = bounds.height - size.height
+        let at = pointer() ?? window.map { convert($0.mouseLocationOutsideOfEventStream, from: nil) } ?? .zero
+        link.isAtEnd = at.y > top - 12 && (isMirrored ? bounds.width - at.x : at.x) < width + 12
+        lay(link, link.isAtEnd ? bounds.width - width : 0, top, width, size.height)
     }
 
     /// Everything happens in one go, so no frame in between can be empty.
@@ -92,23 +103,37 @@ final class PageArea: NSView {
     override func scrollWheel(with event: NSEvent) { onTouch?() }
 }
 
-/// Never in the way of the pointer.
-private final class LinkLabel: NSTextField {
+/// Lies in a lower corner of the page. Never in the way of the pointer.
+private final class LinkPreview: NSView {
+    let label = NSTextField(labelWithString: "")
+    var isAtEnd = false { didSet { if isAtEnd != oldValue { needsDisplay = true } } }
     init() {
         super.init(frame: .zero)
-        (isEditable, isSelectable, isBordered, drawsBackground) = (false, false, false, false)
-        font = .systemFont(ofSize: 11)
-        textColor = .labelColor
-        lineBreakMode = .byTruncatingMiddle
+        label.font = .systemFont(ofSize: 11)
+        label.lineBreakMode = .byTruncatingMiddle
         wantsLayer = true
-        layer?.cornerRadius = 5
+        layer?.cornerRadius = Look.corner
+        layer?.borderWidth = 1
+        addSubview(label)
     }
     required init?(coder: NSCoder) { fatalError() }
-    override var intrinsicContentSize: NSSize { let s = super.intrinsicContentSize; return NSSize(width: s.width + 12, height: s.height + 6) }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override func draw(_ dirtyRect: NSRect) {
-        Look.fill.setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-        cell?.drawInterior(withFrame: bounds.insetBy(dx: 4, dy: 3), in: self)
+    override var isFlipped: Bool { true }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = Look.fill.cgColor
+        layer?.borderColor = Look.hairline.cgColor
+        // Only the corner that points into the page.
+        layer?.maskedCorners = isAtEnd != isMirrored ? .layerMinXMinYCorner : .layerMaxXMinYCorner
     }
+    /// The text keeps clear of the curve. It is measured here, because a label that may be cut asks for too little.
+    var size: NSSize {
+        let text = (label.stringValue as NSString).size(withAttributes: [.font: label.font!])
+        return NSSize(width: text.width + 5 + 22, height: label.intrinsicContentSize.height + 8)
+    }
+    override func layout() {
+        super.layout()
+        let height = label.intrinsicContentSize.height
+        lay(label, isAtEnd ? 10 : 12, ((bounds.height - height) / 2).rounded(), bounds.width - 22, height)
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
