@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Coming from Safari: the import now also brings open tabs, tab groups, the icons of sites, and cookies, so you stay signed in. Choose what to bring under File > Import from Another Browser
 - Bookmark folders, in the menus and in the bookmarks window. Imported bookmarks keep theirs
