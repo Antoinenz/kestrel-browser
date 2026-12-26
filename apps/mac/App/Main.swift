@@ -12,6 +12,11 @@ final class BrowserApplication: NSApplication {
            firstMenus.contains(where: { $0.performKeyEquivalent(with: event) }) { return }
         super.sendEvent(event)
     }
+    /// Every button, menu item and key of the app comes by here.
+    override func sendAction(_ action: Selector, to target: Any?, from sender: Any?) -> Bool {
+        if action != MenuAction.selector { Trail.add(action: action) }
+        return super.sendAction(action, to: target, from: sender)
+    }
 }
 
 @main struct Main {

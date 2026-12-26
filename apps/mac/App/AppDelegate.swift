@@ -250,7 +250,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private static let home = Bundle.main.object(forInfoDictionaryKey: "Homepage") as? String ?? ""
     @objc func showChanges(_ sender: Any?) { visit("/releases") }
-    @objc func reportProblem(_ sender: Any?) { visit("/issues/new") }
+    func openIssue() { visit("/issues/new") }
+    /// What was written stays until it is sent, also when the window is closed.
+    private(set) var report: Report?
+    @objc func reportProblem(_ sender: Any?) {
+        let report = report ?? Report(session: session)
+        if self.report != nil { report.look() }
+        self.report = report
+        panels.show("Report") {
+            let host = NSHostingController(rootView: ReportView(report: report) { [weak self] isSent in
+                if isSent { self?.report = nil }
+                self?.panels.close("Report")
+            })
+            host.sizingOptions = .preferredContentSize
+            let window = NSWindow(contentViewController: host)
+            window.styleMask = [.titled, .closable]
+            window.title = String(localized: "Report a Problem")
+            return window
+        }
+    }
     private func visit(_ path: String) { URL(string: Self.home + path).map(visit) }
     func visit(_ url: URL) { inFront { $0.open(URLRequest(url: url), from: nil, select: true) } }
 }

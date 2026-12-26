@@ -373,6 +373,12 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
     private func go(_ row: Row, inNewTab: Bool = false) {
         if row.kind == .bang { return complete(row) }
         dismiss()
+        switch row.kind {
+        case .search: Trail.add("searched")
+        case .tab: Trail.add("went to an open tab")
+        case .page, .site: Trail.add("opened a suggested page")
+        default: Trail.add("opened an address")
+        }
         if let tab = row.tab, !inNewTab { onSwitch?(tab); return }
         if let url = URL(string: row.url) { onGo?(url, inNewTab) }
     }

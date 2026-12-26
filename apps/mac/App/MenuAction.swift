@@ -2,9 +2,12 @@ import AppKit
 
 extension NSMenuItem {
     /// An item that knows what it does.
-    static func action(_ title: String, _ run: @escaping () -> Void) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(MenuAction.act), keyEquivalent: "")
-        let action = MenuAction(run)
+    static func action(_ title: String, file: StaticString = #fileID, line: UInt = #line, _ run: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: MenuAction.selector, keyEquivalent: "")
+        let action = MenuAction {
+            Trail.add(file: file, line: line)
+            run()
+        }
         item.target = action
         // The item does not keep its target alive.
         item.representedObject = action
@@ -31,7 +34,8 @@ private final class LateFiller: Filler {
     func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool { false }
 }
 
-private final class MenuAction: NSObject {
+final class MenuAction: NSObject {
+    static let selector = #selector(act)
     private let run: () -> Void
     init(_ run: @escaping () -> Void) { self.run = run }
     @objc func act() { run() }

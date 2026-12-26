@@ -78,6 +78,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
     }
     func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         download.progress.unpublish()
+        Trail.add("download failed", error)
         item(download)?.state = .failed(error.localizedDescription)
         changed()
     }

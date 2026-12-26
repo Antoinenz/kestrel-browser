@@ -98,7 +98,10 @@ import WebKit
             troubles[one.id] = nil
             // Its own pages from the last time could not load before.
             for (_, tab) in pages(of: one) where tab.webView != nil { if let url = tab.url { tab.load(URLRequest(url: url)) } }
-        } catch { troubles[one.id] = error.localizedDescription }
+        } catch {
+            Trail.add("extension did not start", error)
+            troubles[one.id] = error.localizedDescription
+        }
         showButtons()
     }
 

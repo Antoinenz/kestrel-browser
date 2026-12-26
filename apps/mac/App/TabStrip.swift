@@ -299,6 +299,7 @@ final class TabStrip: NSView {
     }
     func press(_ tab: Tab, _ event: NSEvent) {
         card.hide()
+        Trail.add("tab pressed")
         browser.select(tab)
         guard let i = browser.tabs.firstIndex(of: tab), slots.indices.contains(i) else { return }
         let at = position(event)

@@ -53,6 +53,7 @@ targets:
         Homepage: $(HOMEPAGE)
         UpdateFeed: $(UPDATE_FEED)
         UpdateKey: $(UPDATE_KEY)
+        Server: $(SERVER)
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Websites you allow can use the camera.

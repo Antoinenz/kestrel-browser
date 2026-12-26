@@ -370,6 +370,7 @@ final class Tab: NSObject {
         guard !isHarmless, let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? url else { return finish() }
         // Expired, for another name, or from nobody macOS knows.
         let isStrange = error.domain == NSURLErrorDomain && (NSURLErrorServerCertificateNotYetValid...NSURLErrorServerCertificateHasBadDate).contains(error.code)
+        Trail.add("page failed", error)
         fail(.failed(url, error.localizedDescription, isStrange ? servers[Certificates.place(url)] : nil))
     }
     func fail(_ why: Trouble) {
@@ -380,11 +381,15 @@ final class Tab: NSObject {
     }
 
     /// Part of the page has arrived, so what there is stays.
-    func stopped(_ error: any Error) { finish() }
+    func stopped(_ error: any Error) {
+        Trail.add("page stopped", error)
+        finish()
+    }
 
     /// WebKit would load a visible page again by itself, but not a hidden one, which then comes back blank.
     /// Handling it here gives both the same treatment.
     func died() {
+        Trail.add(self === owner?.selected ? "page crashed" : "page in the background crashed")
         lost = texts
         if saved == nil { sleep() } else { drop() }
         guard self === owner?.selected else { return }

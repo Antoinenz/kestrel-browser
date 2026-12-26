@@ -3,6 +3,7 @@ import AppKit
 import BrowserCore
 import CryptoKit
 import Network
+import OSLog
 import ScreenCaptureKit
 import SwiftUI
 import WebKit
@@ -32,6 +33,7 @@ final class Checks {
             case "--check-address": await checks.address()
             case "--check-edges": await checks.edges()
             case "--check-choices": await checks.choices()
+            case "--check-report": await checks.report()
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
@@ -464,6 +466,7 @@ final class Checks {
             print("      ", field.items.map { $0.identifier?.rawValue ?? "-" }.joined(separator: " | "), field.automaticallyInsertsWritingToolsItems)
         }
         if let (_, words) = await rightClick(on: "h2", first: "getSelection().selectAllChildren(document.querySelector('h2'))") {
+            expect(!words.allowsContextMenuPlugIns && !words.automaticallyInsertsWritingToolsItems, "macOS adds nothing to it")
             expect(names(words).contains("Search DuckDuckGo for “Part 0”"), "selected words can be searched for")
         } else { expect(false, "a right click on words opens a menu") }
 
@@ -2199,6 +2202,109 @@ final class Checks {
         }
     }
 
+    // MARK: Reports
+
+    private func report() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let (window, _) = windowForClicks(), app = AppDelegate.shared!
+        Trail.forget()
+        window.go(to: site.appending(path: "article"))
+        await until("a page loads") { window.selected?.title == "Article" && window.selected?.isLoading == false }
+        // As with a click, a key and a menu item without a method of its own.
+        NSApp.sendAction(#selector(BrowserWindow.zoomIn), to: window, from: nil)
+        NSApp.sendAction(#selector(BrowserWindow.zoomIn), to: window, from: nil)
+        let secret = NSMenuItem.action("Kererū at rossi.nz") {}
+        NSApp.sendAction(secret.action!, to: secret.target, from: secret)
+        window.selected!.failed(NSError(domain: NSURLErrorDomain, code: -1003, userInfo: [NSLocalizedDescriptionKey: "kererū.example was not found"]), at: site)
+        let trail = Trail.lines()
+        print(trail.map { "       " + $0 }.joined(separator: "\n"))
+        expect(trail.count == 3 && trail[0].hasSuffix("zoomIn ×2") && trail[1].contains("menu item Checks ") && trail[2].hasSuffix("page failed: NSURLErrorDomain -1003"), "it is known what was clicked and what failed")
+        expect(!trail.joined().contains("ererū") && !trail.joined().contains("127.0"), "but not the names of anything")
+        for i in 0..<200 { Trail.add(i % 2 == 0 ? "even" : "odd") }
+        expect(Trail.lines().count == 50 && Trail.lines(500).count <= 80, "only the last ones are kept")
+
+        app.reportProblem(nil)
+        let panel = app.panels.window("Report")!, report = app.report!
+        expect(report.isEmpty && !report.hasLog && !report.hasExtensions, "a new report is empty, without the log")
+        try? await Task.sleep(for: .milliseconds(400))
+        await picture(panel, "95-report")
+        report.what = "The tab bar flickers when I open the tenth tab.\nIt should stay still."
+        report.email = "tui@example.org"
+        let text = report.text
+        expect(text.hasPrefix("The tab bar flickers") && text.contains("Answer to: tui@example.org") && text.contains(AppDelegate.version) && text.contains("Done lately:"), "it has the words, the versions and the trail")
+        for word in [NSUserName(), NSFullUserName(), ProcessInfo.processInfo.hostName, "127.0.0.1", "Article"] { expect(!text.contains(word), "it does not have “\(word)”") }
+        report.hasDetails = false
+        report.hasTrail = false
+        report.hasCrash = false
+        report.email = " "
+        expect(report.text == report.what, "all of it can be left out")
+        (report.hasDetails, report.hasTrail) = (true, true)
+
+        // The log
+        os_log(.error, "Could not open https://kereru.example/nest?chick=2 or tui.example.com for %{public}@", NSUserName())
+        let start = ContinuousClock.now
+        report.hasLog = true
+        expect(report.isReading, "sending waits for the log")
+        await until("the log is read") { !report.isReading }
+        print("       in", ContinuousClock.now - start, "with", report.log!.count, "lines")
+        let ours = report.log!.filter { $0.contains("Could not open") }
+        expect(ours.count == 1 && ours[0] == "Could not open (address) or (address) for (me)", "errors come without addresses and names: \(ours)")
+        print(report.log!.suffix(12).map { "       " + $0 }.joined(separator: "\n"))
+
+        // Pictures
+        let shot = await ReportView.browserWindow()
+        expect(shot != nil && shot!.width == Int(window.window.frame.width * window.window.backingScaleFactor), "the browser window can be in it")
+        if let shot { await report.add(shot) }
+        let noise = CGContext(data: nil, width: 5000, height: 3000, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        arc4random_buf(noise.data!, noise.bytesPerRow * 3000)
+        for _ in 0..<5 { await report.add(noise.makeImage()!) }
+        let sizes = report.shots.map(\.data.count)
+        expect(report.shots.count == 4 && sizes.reduce(0, +) <= Int(reportRoom()), "at most four, small enough together: \(sizes)")
+        try? await Task.sleep(for: .milliseconds(400))
+        await picture(panel, "96-report-full")
+        let all = NSHostingController(rootView: ReportView(report: report, close: { _ in }, showsAll: true))
+        all.sizingOptions = .preferredContentSize
+        let other = NSWindow(contentViewController: all)
+        other.isReleasedWhenClosed = false
+        other.orderBack(nil)
+        try? await Task.sleep(for: .milliseconds(400))
+        await picture(other, "97-report-all")
+        other.close()
+
+        // Sending
+        let inbox = await Inbox.start()
+        do throws(Report.Failure) { try await report.send(to: inbox, key: Self.reportKey) } catch { expect(false, "it is sent: \(error)") }
+        let body = Inbox.last.body, sealed = ((try? JSONSerialization.jsonObject(with: body)) as? [String: String])?["sealed"].flatMap { Data(base64Encoded: $0) }
+        expect(Inbox.last.head.hasPrefix("POST /v1/feedback ") && sealed?.count == 4 << 20 && sealed?.range(of: Data("tab bar".utf8)) == nil, "a report of a common size arrives, and can't be read on the way")
+        print(Inbox.last.head.split(separator: "\r\n").map { "       " + $0 }.joined(separator: "\n"))
+        expect(!Inbox.last.head.contains(Report.name) && !Inbox.last.head.contains("Darwin") && !Inbox.last.head.lowercased().contains("cookie"), "nothing around it says who it is from")
+        for (status, wanted) in [(429, "tooMany"), (413, "full"), (500, "unreachable")] {
+            Inbox.status = status
+            do throws(Report.Failure) { try await report.send(to: inbox, key: Self.reportKey); expect(false, "\(status) is a failure") } catch { expect("\(error)" == wanted, "\(status) means \(error)") }
+        }
+        if let real = ProcessInfo.processInfo.environment["CHECK_SERVER"] {
+            do throws(Report.Failure) { try await report.send(to: URL(string: real), key: Self.reportKey); expect(true, "a real server takes it") } catch { expect(false, "a real server takes it: \(error)") }
+        }
+
+        // Closing and opening again
+        app.panels.close("Report")
+        app.reportProblem(nil)
+        expect(app.report === report && !report.isEmpty && app.panels.window("Report") != nil, "what was written is still there after closing the window")
+        app.panels.close("Report")
+
+        // A crash
+        let old = folder.appending(path: "Crashes")
+        try! FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        let long = #"{"exception":{"type":"EXC_BREAKPOINT","signal":"SIGTRAP"},"termination":{"indicator":"Trace/BPT trap: 5"},"crashReporterKey":"ABCD-1","bootSessionUUID":"ABCD-2","asi":{"libswiftCore.dylib":["Fatal error at https://kereru.example/"]},"faultingThread":0,"threads":[{"frames":[{"imageOffset":9,"symbol":"main","symbolLocation":4,"imageIndex":0},{"imageOffset":7,"imageIndex":5}]}],"usedImages":[{"name":"Browser"}]}"#
+        for name in ["Browser-1.ips", "Browser Dev-1.ips"] { try! Data((#"{"app_version":"1.2","build_version":"34","os_version":"macOS 27.0"}"# + "\n" + long).utf8).write(to: old.appending(path: name)) }
+        let crash = Crash.last(in: old, named: "Browser")?.lines ?? []
+        expect(crash == ["version 1.2 (34), macOS 27.0", "EXC_BREAKPOINT, SIGTRAP, Trace/BPT trap: 5", "Fatal error at (address)", "thread 0", "  Browser  main + 4", "  ?  + 7"], "a crash is told in a few lines: \(crash)")
+        expect(Crash.last(in: old, named: "Other") == nil, "that of another app is not ours")
+        if let real = Crash.last() { print("       a real one:\n" + real.lines.prefix(16).map { "       " + $0 }.joined(separator: "\n")) }
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    private static let reportKey = (try? String(contentsOf: Bundle.main.url(forResource: "ReportKey", withExtension: "txt")!, encoding: .utf8)) ?? ""
+
     // MARK: Right clicks
 
     // None of these menus is opened, because an open one waits for the user.
@@ -2210,7 +2316,9 @@ final class Checks {
         let items = menu.items.filter { !$0.isSeparatorItem }, off = items.filter { !$0.isEnabled }.map(\.title)
         // Not even one is right for no menu, so say what could be behind it.
         if off.count == items.count, off.count > 1 {
-            print("       all are off: finds its own", menu.autoenablesItems, "question", NSApp.modalWindow?.title ?? "none", "active", NSApp.isActive, "hidden", NSApp.isHidden, "policy", NSApp.activationPolicy().rawValue, "launched", NSRunningApplication.current.isFinishedLaunching)
+            print("       all are off: finds its own", menu.autoenablesItems, "question", NSApp.modalWindow?.title ?? "none", "active", NSApp.isActive, "hidden", NSApp.isHidden, "policy", NSApp.activationPolicy().rawValue, "launched", NSRunningApplication.current.isFinishedLaunching,
+                  // While another account has the screen, macOS turns all of them off, and nothing is wrong.
+                  "on the screen", (CGSessionCopyCurrentDictionary() as? [String: Any])?[kCGSessionOnConsoleKey as String] ?? "?")
         }
         return off
     }
@@ -2586,6 +2694,38 @@ final class Checks {
         if let (_, page) = await rightClick(on: ".b") {
             expect(names(page).count { $0.contains("Block Element") } == 1, "its item is in the page's menu once")
         } else { expect(false, "a right click opens a menu") }
+    }
+}
+
+/// Takes one request after the other, however long, and keeps the last.
+private enum Inbox {
+    static var last = (head: "", body: Data()), status = 200
+
+    static func start() async -> URL {
+        let listener = try! NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { c in
+            c.start(queue: .main)
+            MainActor.assumeIsolated { read(c, Data()) }
+        }
+        await withCheckedContinuation { done in
+            listener.stateUpdateHandler = { if case .ready = $0 { done.resume() } }
+            listener.start(queue: .main)
+        }
+        return URL(string: "http://127.0.0.1:\(listener.port!.rawValue)")!
+    }
+    private static func read(_ c: NWConnection, _ before: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { data, _, _, _ in
+            MainActor.assumeIsolated {
+                guard let data else { return c.cancel() }
+                let all = before + data
+                guard let end = all.range(of: Data("\r\n\r\n".utf8)) else { return read(c, all) }
+                let head = String(decoding: all[..<end.lowerBound], as: UTF8.self)
+                let length = head.split(separator: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
+                guard all.count - end.upperBound >= length else { return read(c, all) }
+                last = (head, all[end.upperBound...])
+                c.send(content: Data("HTTP/1.1 \(status) Said\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".utf8), completion: .contentProcessed { _ in c.cancel() })
+            }
+        }
     }
 }
 

@@ -65,7 +65,7 @@ final class SettingsWindow: NSTabViewController {
 // MARK: - Pages
 
 /// What a choice means, in small print below it.
-private struct Note: View {
+struct Note: View {
     let text: Text
     init(_ text: LocalizedStringKey) { self.text = Text(text) }
     /// Exactly as it is, also if there is an address in it.
