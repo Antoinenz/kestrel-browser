@@ -12,7 +12,8 @@ final class PageArea: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = Look.corner
+        // That of the window less the gap, before macOS 27 can say it.
+        layer?.cornerRadius = if #available(macOS 26, *) { 13 } else { Look.corner }
         layer?.masksToBounds = true
         layer?.borderWidth = 1
         cover.wantsLayer = true
@@ -29,6 +30,15 @@ final class PageArea: NSView {
     override func updateLayer() {
         layer?.backgroundColor = Look.window.cgColor
         layer?.borderColor = Look.hairline.cgColor
+    }
+
+    /// The curve of the window's corners goes on inside. All four are alike, because a layer has only one radius that
+    /// costs nothing.
+    @available(macOS 27, *) override var cornerConfiguration: NSViewCornerConfiguration? { .corners(radius: .containerConcentric(Look.corner)) }
+    @available(macOS 27, *) override func viewDidChangeEffectiveCornerRadii() {
+        super.viewDidChangeEffectiveCornerRadii()
+        guard let all = effectiveCornerRadii else { return }
+        layer?.cornerRadius = max(all.topLeft, all.topRight, all.bottomLeft, all.bottomRight)
     }
 
     private func place(_ view: NSView, _ where_: NSWindow.OrderingMode) {
