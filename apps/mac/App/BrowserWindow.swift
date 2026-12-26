@@ -22,7 +22,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     private(set) lazy var strip = TabStrip(browser: self)
     private lazy var bar = Toolbar(browser: self)
     var root: RootView? { window.contentView as? RootView }
-    private lazy var newTabPage = NewTabPage(isPrivate: profile.id == nil)
+    /// One for all empty tabs.
+    private lazy var newTabPage: NSView = profile.id == nil ? PrivatePage() : HomePage(browser: self)
+    var home: HomePage? { newTabPage as? HomePage }
     private lazy var message = MessagePage { [weak self] in self?.selected?.reload() }
     private var leaving: [UInt64: Task<Void, Never>] = [:]
     private var saving: Task<Void, Never>?
@@ -151,6 +153,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         }
         closed.append(tab.id)
         if closed.count > 50 { all[closed.removeFirst()] = nil }
+        home?.refresh()
         tab.webView?.pauseAllMediaPlayback(completionHandler: nil)
         Task {
             await leaving[tab.id]?.value
@@ -167,6 +170,16 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         guard let id = list.reopen() else { return }
         closed.removeAll { $0 == id }
         follow()
+    }
+    /// The last first.
+    var closedTabs: [Tab] { closed.reversed().compactMap { all[$0] } }
+    /// Opens a closed tab again in place of the empty one.
+    func reopen(_ tab: Tab) {
+        let empty = selected
+        guard list.reopenOne(id: tab.id) else { return }
+        closed.removeAll { $0 == tab.id }
+        follow()
+        if let empty, empty.url == nil { close(empty) }
     }
 
     private func show(_ tab: Tab) {
@@ -201,6 +214,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         if selected.isReady { uncoverWhenPainted(selected) }
         update(selected)
         window.makeFirstResponder(selected.trouble != nil ? message : view ?? omnibox.field)
+        // Later, and only what has changed.
+        home?.refresh()
     }
 
     private func update(_ tab: Tab) {
@@ -271,10 +286,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     /// What changed in the tabs since the last time.
     private func tellExtensions(_ before: [Tab], _ last: Tab?) {
         guard let extensions = profile.extensions?.controller else { return }
-        for tab in before where !tabs.contains(tab) { extensions.didCloseTab(tab, windowIsClosing: false) }
-        for tab in tabs where !before.contains(tab) { extensions.didOpenTab(tab) }
-        let stayed = tabs.filter(before.contains)
-        for (new, old) in zip(stayed, before.filter(tabs.contains)) where new !== old {
+        let (now, then) = (Set(tabs), Set(before))
+        for tab in before where !now.contains(tab) { extensions.didCloseTab(tab, windowIsClosing: false) }
+        for tab in tabs where !then.contains(tab) { extensions.didOpenTab(tab) }
+        for (new, old) in zip(tabs.filter(then.contains), before.filter(now.contains)) where new !== old {
             if let from = before.firstIndex(of: new) { extensions.didMoveTab(new, from: from, in: self) }
         }
         guard let selected, selected !== last else { return }
@@ -370,6 +385,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     }
     func windowDidBecomeKey(_ notification: Notification) {
         session.used(profile)
+        home?.refresh()
         profile.extensions?.controller.didFocusWindow(self)
     }
     func windowDidResize(_ notification: Notification) { session.remember(window) }
@@ -418,10 +434,14 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         if isBookmarked { profile.marks.forgetBookmark(url: url, folder: nil) } else { profile.marks.saveBookmark(url: url, title: selected.title) }
         session.bookmarksChanged()
     }
-    func bookmarksChanged() { bar.showStar() }
+    func bookmarksChanged() {
+        bar.showStar()
+        home?.bookmarksChanged()
+    }
     func followSettings() {
         bar.followSettings()
         omnibox.followSettings()
+        home?.refresh()
         placeTabs()
     }
     private func placeTabs() {

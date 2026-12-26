@@ -131,6 +131,7 @@ private struct AppearancePage: View {
     let session: Session
     @AppStorage("look") private var look = Settings.Look.system
     @AppStorage("tabsAtSide") private var tabsAtSide = false
+    @AppStorage("showsSites") private var showsSites = true
     @AppStorage("showsWholeAddress") private var showsWholeAddress = false
     @AppStorage("showsStar") private var showsStar = true
     @AppStorage("showsExtensions") private var showsExtensions = true
@@ -154,6 +155,7 @@ private struct AppearancePage: View {
                 }
                 .labelsHidden().fixedSize()
             }
+            Choices("New tabs:") { Toggle("Show frequently visited sites and bookmarks", isOn: $showsSites) }
             Divider()
             Choices("Address:") {
                 Toggle("Show the whole address", isOn: $showsWholeAddress)
@@ -166,7 +168,7 @@ private struct AppearancePage: View {
                 Toggle("Profile", isOn: $showsProfile)
             }
         }
-        .onChange(of: [tabsAtSide, showsWholeAddress, showsStar, showsExtensions, showsProfile]) { session.followSettings() }
+        .onChange(of: [tabsAtSide, showsSites, showsWholeAddress, showsStar, showsExtensions, showsProfile]) { session.followSettings() }
         .onChange(of: look) { Settings.dress() }
     }
 }

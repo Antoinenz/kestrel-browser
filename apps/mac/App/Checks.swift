@@ -28,6 +28,7 @@ final class Checks {
             case "--check-import": await checks.importing()
             case "--check-side": await checks.tabsAtTheSide()
             case "--check-typing": await checks.typing()
+            case "--check-home": await checks.homePage()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -1085,6 +1086,240 @@ final class Checks {
     }
 
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
+
+    // MARK: The new tab page
+
+    private func homePage() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AppDelegate.shared!
+        app.useForChecks(session)
+        TestSite.files["/"] = Data("<title>Front</title>Front".utf8)
+        func every<V: NSView>(_ kind: V.Type, in view: NSView?) -> [V] { view.map { [$0].compactMap { $0 as? V } + $0.subviews.flatMap { every(kind, in: $0) } } ?? [] }
+        func buttons(_ window: BrowserWindow) -> [HomeButton] { every(HomeButton.self, in: window.area).filter { !$0.isHidden } }
+        func names(_ window: BrowserWindow, rows: Bool = false) -> [String] { buttons(window).filter { $0.isRow == rows }.map { $0.accessibilityLabel() ?? "" } }
+        func button(_ name: String, in window: BrowserWindow) -> HomeButton? { buttons(window).first { $0.accessibilityLabel() == name } }
+        func isTyping(_ window: BrowserWindow) -> Bool { window.omnibox.field.currentEditor() != nil && window.window.firstResponder === window.omnibox.field.currentEditor() }
+        func set(_ defaults: [String: Any]) { UserDefaults.standard.register(defaults: defaults); session.followSettings() }
+
+        // A fresh profile
+        let window = session.newWindow(), core = window.profile.core
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        await until("a fresh profile gets a button to import") { every(NSButton.self, in: window.area).contains { $0.title == Command.importData.title && !$0.isHiddenOrHasHiddenAncestor } }
+        expect(buttons(window).isEmpty && isTyping(window), "and nothing else, with the address field ready")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await picture(window, "70-fresh")
+
+        // Some sites. A few have an icon.
+        let known: [(String, Int, String, NSColor)] = [
+            ("https://www.wikipedia.org/wiki/Hawk", 30, "book.fill", .darkGray), ("https://github.com/a/b", 24, "chevron.left.forwardslash.chevron.right", .purple),
+            ("https://news.ycombinator.com/item", 18, "", .orange), ("https://mail.proton.me/u/0", 15, "envelope.fill", .systemIndigo), ("https://developer.apple.com/documentation", 12, "hammer.fill", .systemBlue),
+            ("https://rossi.nz/", 9, "", .black), ("https://www.rnz.co.nz/news", 7, "newspaper.fill", .systemRed), ("http://localhost:5173/", 5, "", .black), ("https://ninth.example/", 2, "", .black),
+        ]
+        let icons = folder.appending(path: "Icons/\(session.profiles.all[0].data)")
+        try! FileManager.default.createDirectory(at: icons, withIntermediateDirectories: true)
+        for (url, visits, symbol, color) in known {
+            for i in 0..<visits { core.recordVisit(url: url + (i % 3 == 0 ? "" : "?\(i)"), title: "A page") }
+            guard !symbol.isEmpty, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 24, weight: .bold).applying(.init(paletteColors: [color]))),
+                  let small = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: small)
+            let scale = 32 / max(image.size.width, image.size.height), size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            image.draw(in: NSRect(x: 16 - size.width / 2, y: 16 - size.height / 2, width: size.width, height: size.height))
+            NSGraphicsContext.restoreGraphicsState()
+            try! small.representation(using: .png, properties: [:])!.write(to: icons.appending(path: URL(string: url)!.host()! + ".png"))
+        }
+        session.historyChanged()
+        let sites = ["wikipedia.org", "github.com", "news.ycombinator.com", "mail.proton.me", "developer.apple.com", "rossi.nz", "rnz.co.nz", "localhost:5173"]
+        await until("the sites come in order, one tile for each") { names(window) == sites }
+        window.window.contentView!.layoutSubtreeIfNeeded()
+        expect(Set(buttons(window).map(\.frame.minY)).count == 1, "in one row")
+        await picture(window, "71-sites")
+        for (url, name) in [("https://webkit.org/blog/", "WebKit Blog"), ("https://www.wikipedia.org/wiki/Falcon", "Falcon – Wikipedia, the free encyclopedia"), ("https://doc.rust-lang.org/std/", "std – Rust")] { core.saveBookmark(url: url, title: name) }
+        session.bookmarksChanged()
+        await until("bookmarks are a second row") { names(window).suffix(3) == ["WebKit Blog", "Falcon – Wikipedia, the free encyclopedia", "std – Rust"] }
+
+        // Tabs closed lately
+        window.go(to: site.appending(path: "article"))
+        let article = window.selected!
+        await until("a page loads") { article.title == "Article" && !article.isLoading }
+        window.newTab(nil)
+        window.go(to: site.appending(path: "other"))
+        let other = window.selected!
+        await until("and another") { other.title == "Other" && !other.isLoading }
+        window.newTab(nil)
+        window.close(article)
+        window.close(other)
+        await until("closed tabs are listed, the last first") { names(window, rows: true) == ["Other", "Article"] }
+        expect(isTyping(window) && window.tabs.count == 1, "the address field is still ready")
+        await picture(window, "72-light")
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        await picture(window, "73-dark")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        button("Article", in: window)?.performClick(nil)
+        expect(window.selected === article && window.tabs.count == 1, "one of them comes back in place of the empty tab")
+        window.newTab(nil)
+        await until("and is off the list") { names(window, rows: true) == ["Other"] }
+
+        // Using the tiles
+        let here = site.host()! + ":\(site.port!)"
+        for i in 0..<60 { core.recordVisit(url: site.appending(path: "article").absoluteString + "?\(i)", title: "") }
+        window.newTab(nil)
+        await until("the next new tab knows what was visited") { names(window).first == here }
+        let middle = button(here, in: window)!, at = middle.convert(NSPoint(x: middle.bounds.midX, y: 20), to: nil)
+        func press(_ type: CGEventType, _ kind: CGMouseButton) -> NSEvent {
+            // Only an event from Core Graphics can be of the middle button.
+            let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: kind)!
+            return NSEvent(cgEvent: event)!
+        }
+        expect(press(.otherMouseUp, .center).buttonNumber == 2, "the middle button")
+        let screen = NSScreen.screens[0].frame.height
+        middle.menu(for: press(.otherMouseUp, .center)).map { choose("Open in New Tab", in: $0) }
+        await until("a site opens in a new tab behind this one") { window.tabs.contains { $0.title == "Front" } && window.selected?.url == nil }
+        expect(isTyping(window), "which leaves the address field alone")
+        // Straight to the tile, because a click on the window could bring it to the front.
+        middle.otherMouseUp(with: NSEvent(cgEvent: CGEvent(mouseEventSource: nil, mouseType: .otherMouseUp, mouseCursorPosition: CGPoint(x: at.x, y: screen - at.y), mouseButton: .center)!)!)
+        expect(window.tabs.count == 5 && window.selected?.url == nil, "so does a click with the middle button")
+        // A press while the last event is a click with Command.
+        NSApp.postEvent(NSEvent.mouseEvent(with: .leftMouseUp, location: at, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: true)
+        _ = NSApp.nextEvent(matching: .leftMouseUp, until: nil, inMode: .eventTracking, dequeue: true)
+        middle.performClick(nil)
+        await until("and one with Command") { window.tabs.count == 6 && window.selected?.url == nil && isTyping(window) }
+        choose("Remove", in: button("rossi.nz", in: window)?.menu(for: press(.otherMouseUp, .center)))
+        await until("a site can be removed, and the next one moves up") { !names(window).contains("rossi.nz") && buttons(window).filter { !$0.isRow }.count == 11 }
+        core.recordVisit(url: "https://rossi.nz/", title: "")
+        session.historyChanged()
+        try? await Task.sleep(for: .milliseconds(200))
+        expect(!names(window).contains("rossi.nz"), "it stays away after another visit")
+        choose("Remove Bookmark", in: button("std – Rust", in: window)?.menu(for: press(.otherMouseUp, .center)))
+        await until("a bookmark, too") { !names(window).contains("std – Rust") && core.bookmarks().count == 2 }
+
+        // The keyboard
+        var reached: [String] = []
+        (window.omnibox.field.currentEditor() as? NSTextView)?.insertTab(nil)
+        for _ in 0..<40 {
+            defer { window.window.selectNextKeyView(nil) }
+            if let button = window.window.firstResponder as? HomeButton { reached.append(button.accessibilityLabel() ?? "") } else if !reached.isEmpty { break }
+        }
+        expect(reached == names(window) + names(window, rows: true), "the Tab key goes through all of them \(reached)")
+        let spoken = buttons(window).map { NSAccessibility.unignoredDescendant(of: $0) as? any NSAccessibilityProtocol }
+        expect(spoken.map { $0?.accessibilityRole() } == spoken.map { _ in .button } && spoken.map { $0?.accessibilityLabel() } == buttons(window).map { $0.accessibilityLabel() }, "they are buttons for VoiceOver")
+        if let first = button(here, in: window) {
+            window.window.makeFirstResponder(first)
+            await picture(window, "74-keyboard")
+            first.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
+        }
+        let front = window.selected!
+        await until("Return opens the site in this tab") { front.title == "Front" && !front.isLoading }
+
+        // Sizes and directions
+        window.newTab(nil)
+        await until("the page is there again") { !buttons(window).isEmpty }
+        func isTidy() -> Bool {
+            window.window.contentView!.layoutSubtreeIfNeeded()
+            let frames = buttons(window).map(\.frame)
+            return frames.allSatisfy { $0.minX >= 0 && $0.maxX <= window.area.bounds.width && $0.width > 0 } && !frames.indices.contains { i in frames[..<i].contains { $0.intersects(frames[i]) } }
+        }
+        window.window.setContentSize(NSSize(width: 560, height: 640))
+        expect(isTidy() && Set(buttons(window).prefix(8).map(\.frame.minY)).count == 2, "in a narrow window they wrap")
+        await picture(window, "75-narrow")
+        set(["tabsAtSide": true])
+        window.window.setContentSize(NSSize(width: 480, height: 320))
+        expect(isTidy(), "in the smallest one, with tabs at the side, too")
+        await picture(window, "76-smallest")
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        expect(isTidy(), "and in a large one")
+        await picture(window, "77-side")
+        set(["tabsAtSide": false])
+        for view in every(NSView.self, in: window.window.contentView) { view.userInterfaceLayoutDirection = .rightToLeft; view.needsLayout = true }
+        expect(isTidy() && buttons(window)[0].frame.minX > buttons(window)[1].frame.minX, "from right to left, the first is at the right")
+        await picture(window, "78-right-to-left")
+        for view in every(NSView.self, in: window.window.contentView) { view.userInterfaceLayoutDirection = .leftToRight; view.needsLayout = true }
+
+        // How long the keys wait for a new tab, and for its first picture
+        let clock = ContinuousClock(), page = front
+        func measure() async -> (focus: Duration, drawn: Duration) {
+            var focus: [Duration] = [], drawn: [Duration] = []
+            for _ in 0..<40 {
+                window.select(page)
+                try? await Task.sleep(for: .milliseconds(20))
+                let start = clock.now
+                window.newTab(nil)
+                focus.append(clock.now - start)
+                if !isTyping(window) { expect(false, "ready for typing") }
+                window.window.displayIfNeeded()
+                CATransaction.flush()
+                drawn.append(clock.now - start)
+                try? await Task.sleep(for: .milliseconds(20))
+                window.close(window.selected!)
+            }
+            return (focus.sorted()[20], drawn.sorted()[20])
+        }
+        let with = await measure()
+        set(["showsSites": false])
+        window.newTab(nil)
+        await until("the page can be turned off") { buttons(window).isEmpty }
+        window.close(window.selected!)
+        let without = await measure()
+        set(["showsSites": true])
+        let more = await measure()
+        print("       new tab ready for typing: \(with.focus) with the page, \(without.focus) without, \(more.focus) with it again")
+        print("       and drawn: \(with.drawn) with the page, \(without.drawn) without, \(more.drawn) with it again")
+        expect(with.focus < .milliseconds(16), "a new tab is ready within a frame")
+
+        // Hundreds of them
+        window.newTab(nil)
+        await until("the page is back") { !buttons(window).isEmpty }
+        let before = Set(every(NSView.self, in: window.home).map(ObjectIdentifier.init)), webViews = window.tabs.compactMap(\.webView)
+        // WebKit's own count of its processes.
+        func count() -> Int { (webViews.first?.value(forKeyPath: "configuration.processPool._webProcessCount") as? NSNumber)?.intValue ?? -1 }
+        let processes = count(), memory = Self.footprint
+        var times: [Duration] = []
+        for _ in 0..<300 {
+            let start = clock.now
+            window.newTab(nil)
+            times.append(clock.now - start)
+            await Task.yield()
+        }
+        expect(isTyping(window), "after 300 new tabs the address field is ready")
+        try? await Task.sleep(for: .seconds(1))
+        let after = Set(every(NSView.self, in: window.home).map(ObjectIdentifier.init))
+        expect(every(HomePage.self, in: window.window.contentView).count == 1 && after == before, "they share one page with the same \(after.count) views")
+        expect(window.tabs.compactMap(\.webView) == webViews, "no web view was made")
+        expect(count() == processes && processes > 0, "and no web process started, \(processes) before and \(count()) after")
+        print("       per tab: \(times[..<20].sorted()[10]) for the first 20, \(times[280...].sorted()[10]) for the last 20, all in \(times.reduce(.zero, +))")
+        print("       memory: \(memory) MB before, \(Self.footprint) MB after")
+
+        // A long history
+        let long = Core()
+        for i in 0..<30_000 { long.recordVisit(url: "https://www.site\(i % 2500).example/page/\(i)", title: "Page \(i)") }
+        let looks = (0..<20).map { _ in clock.measure { _ = long.topSites(limit: 8) } }.sorted()
+        expect(looks[10] < .milliseconds(5), "the top sites of 30,000 pages take \(looks[10])")
+
+        // Deleting, and private windows
+        await window.profile.delete(since: .distantPast, history: true, sites: false, files: false)
+        session.historyChanged()
+        await until("deleting the history empties it") { !names(window).contains("wikipedia.org") && names(window).contains("WebKit Blog") }
+        core.recordVisit(url: "https://rossi.nz/", title: "")
+        expect(core.topSites(limit: 5).map(\.host) == ["rossi.nz"], "and forgets what was removed")
+        let hidden = session.newWindow(isPrivate: true)
+        hidden.window.setContentSize(NSSize(width: 1240, height: 820))
+        expect(hidden.home == nil && every(HomePage.self, in: hidden.window.contentView).isEmpty && isTyping(hidden), "a private window has none of this")
+        await picture(hidden, "79-private")
+        weak let gone = session.newWindow()
+        await until("another window has the page, too") { gone.map { !buttons($0).isEmpty } == true }
+        gone?.window.close()
+        await until("which goes with it when it is closed") { gone == nil }
+        session.storage.flush()
+        expect(session.storage.takeError() == nil, "everything is written")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    /// In megabytes.
+    private static var footprint: Int {
+        var info = rusage_info_v4()
+        _ = withUnsafeMutablePointer(to: &info) { p in p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) } }
+        return Int(info.ri_phys_footprint / 1_048_576)
+    }
+
     private func picture(_ window: NSWindow, _ name: String) async {
         guard let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] else { return }
         try? await Task.sleep(for: .milliseconds(400))

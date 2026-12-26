@@ -30,6 +30,7 @@ extension BrowserWindow {
             guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
             let since = Date.now.addingTimeInterval(-min(spans[max(0, span.indexOfSelectedItem)].1, 4e9))
             await profile.delete(since: since, history: history.state == .on, sites: cookies.state == .on, files: files.state == .on)
+            session.historyChanged()
         }
     }
 

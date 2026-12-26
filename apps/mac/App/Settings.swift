@@ -8,7 +8,7 @@ enum Settings {
     static func start() {
         UserDefaults.standard.register(defaults: [
             "restoresTabs": true, "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
-            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
+            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "showsSites": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
         ])
         dress()
     }
@@ -31,6 +31,8 @@ enum Settings {
     static var showsStar: Bool { flag("showsStar") }
     static var showsExtensions: Bool { flag("showsExtensions") }
     static var showsProfile: Bool { flag("showsProfile") }
+    /// On new tabs.
+    static var showsSites: Bool { flag("showsSites") }
     static var hasTabsAtSide: Bool {
         get { flag("tabsAtSide") }
         set { UserDefaults.standard.set(newValue, forKey: "tabsAtSide") }

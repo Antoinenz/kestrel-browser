@@ -1,17 +1,16 @@
 import AppKit
 
-/// What a new tab shows: nothing, ready for typing. A private window says that it is one.
-final class NewTabPage: NSView {
-    init(isPrivate: Bool) {
+/// What a new tab shows in a private window: that it is one.
+final class PrivatePage: NSView {
+    init() {
         super.init(frame: .zero)
         wantsLayer = true
-        guard isPrivate else { return }
         addCentered([NSTextField.heading(String(localized: "Private Window")),
                      NSTextField.text(String(localized: "History, cookies and site data are forgotten when you close the last private window. Downloads stay."))])
     }
     required init?(coder: NSCoder) { fatalError() }
     override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { layer?.backgroundColor = Look.window.cgColor }
+    override func updateLayer() { layer?.backgroundColor = Look.page.cgColor }
 }
 
 /// Shown instead of a page that stopped working or could not be opened.
@@ -50,7 +49,7 @@ final class MessagePage: NSView {
     @objc private func again() { retry() }
 }
 
-private extension NSTextField {
+extension NSTextField {
     static func heading(_ text: String) -> NSTextField {
         let label = NSTextField(wrappingLabelWithString: text)
         label.font = .systemFont(ofSize: 20, weight: .semibold)
@@ -66,8 +65,8 @@ private extension NSTextField {
     }
 }
 
-private extension NSView {
-    func addCentered(_ views: [NSView]) {
+extension NSView {
+    @discardableResult func addCentered(_ views: [NSView]) -> NSView {
         let stack = NSStackView(views: views)
         stack.orientation = .vertical
         stack.spacing = 12
@@ -75,5 +74,6 @@ private extension NSView {
         addSubview(stack)
         NSLayoutConstraint.activate([stack.centerXAnchor.constraint(equalTo: centerXAnchor), stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -30),
                                      stack.widthAnchor.constraint(lessThanOrEqualToConstant: 440), stack.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, constant: -40)])
+        return stack
     }
 }
