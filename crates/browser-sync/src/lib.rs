@@ -235,6 +235,7 @@ fn start(store: &Store, keys: &Keys, parts: Parts, now: i64) -> Result<(State, R
     if state.joined.history {
         own.pages(&places)?;
     }
+    replica.tidy((now - 2 * DAYS * DAY).unsigned_abs() * 1000);
     save(store, &mut state, &mut replica)?;
     Ok((state, replica))
 }

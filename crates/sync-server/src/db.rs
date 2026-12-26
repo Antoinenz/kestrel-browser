@@ -4,7 +4,8 @@ use rusqlite::{Connection, Result};
 use std::path::Path;
 
 /// Each step takes the file from one version to the next. Never change one that has been in use, only add.
-const STEPS: &[&str] = &["
+const STEPS: &[&str] = &[
+    "
     CREATE TABLE account (
         id BLOB PRIMARY KEY,
         email_hash BLOB NOT NULL UNIQUE,
@@ -62,7 +63,12 @@ const STEPS: &[&str] = &["
         day INTEGER NOT NULL,
         sealed BLOB NOT NULL
     );
-"];
+",
+    "
+    -- Of what was removed up to this version, not even the ids are left.
+    ALTER TABLE space ADD COLUMN start INTEGER NOT NULL DEFAULT 0;
+",
+];
 
 pub fn open(path: &Path) -> Result<Connection> {
     let mut db = Connection::open(path)?;

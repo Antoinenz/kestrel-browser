@@ -15,8 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Replica {
     account: Id,
     epoch: u32,
-    /// The highest version it has seen. The server can never offer a lower one.
+    /// What it has seen. The server can never offer a lower one.
     version: u64,
+    /// The same from before it started again.
+    floor: u64,
     /// Any number that no other device has.
     device: u32,
     clock: Clock,
@@ -63,6 +65,7 @@ struct Head {
     account: Id,
     epoch: u32,
     version: u64,
+    floor: u64,
     device: u32,
     clock: Clock,
 }
@@ -86,6 +89,7 @@ impl Replica {
             account: keys.account,
             epoch: keys.epoch,
             version: 0,
+            floor: 0,
             device,
             clock: Clock::default(),
             records: BTreeMap::new(),
@@ -100,8 +104,9 @@ impl Replica {
 
     /// For a table: a text, and the rows that are different since the last time.
     pub fn save(&mut self) -> (String, Vec<Row>) {
-        let Self { account, epoch, version, device, clock, .. } = *self;
-        let head = serde_json::to_string(&Head { account, epoch, version, device, clock }).expect("only numbers");
+        let Self { account, epoch, version, floor, device, clock, .. } = *self;
+        let head =
+            serde_json::to_string(&Head { account, epoch, version, floor, device, clock }).expect("only numbers");
         let row = |id: Id| {
             let state = [
                 (self.waiting.contains(&id) || self.sent.contains(&id), Row::WAITING),
@@ -127,6 +132,7 @@ impl Replica {
             account: head.account,
             epoch: head.epoch,
             version: head.version,
+            floor: head.floor,
             device: head.device,
             clock: head.clock,
             records: BTreeMap::new(),
@@ -306,7 +312,7 @@ impl Replica {
     pub fn pulled(&mut self, keys: &Keys, parts: &[Pulled]) -> Result<Vec<Id>> {
         self.check(keys)?;
         let last = parts.last().ok_or(Error::Format)?;
-        if last.version < self.version {
+        if last.version < self.version.max(self.floor) {
             return Err(Error::Tampered);
         }
         let mut seen = self.seen.clone();
@@ -326,6 +332,10 @@ impl Replica {
                 return Err(Error::Format);
             }
             seen.insert(sealed.id, hash(sealed.version, &sealed.data.0));
+            // After a new start, it is still to be removed.
+            if self.version == 0 && self.removed.contains(&sealed.id) {
+                continue;
+            }
             news.insert(sealed.id, Some(record));
         }
         // An account without any change has no head.
@@ -393,9 +403,29 @@ impl Replica {
         }
         self.removed.clear();
         self.seen.clear();
-        self.version = 0;
+        (self.version, self.floor) = (0, 0);
         self.epoch = keys.epoch;
         Ok(())
+    }
+
+    /// The server does not say any more what was removed since this device was there last. So it gets everything again
+    /// and compares, as after a new account key.
+    pub fn restart(&mut self) {
+        self.waiting.append(&mut self.sent);
+        self.touched.extend(self.records.keys().chain(self.seen.keys()).chain(&self.old));
+        self.old = self.records.keys().filter(|id| !self.waiting.contains(id)).copied().collect();
+        self.seen.clear();
+        self.floor = self.floor.max(self.version);
+        self.version = 0;
+    }
+
+    /// Leaves nothing behind of what was deleted before this. Only a device that was away since then could still have
+    /// an older change to it.
+    pub fn tidy(&mut self, ms: u64) {
+        let is_old =
+            |id: &Id, r: &Record| r.is_gone() && r.gone < ms.saturating_mul(1 << 16) && !self.waiting.contains(id);
+        let old: Vec<Id> = self.records.iter().filter(|(id, r)| is_old(id, r)).map(|(id, _)| *id).collect();
+        old.into_iter().for_each(|id| self.remove(id));
     }
 
     fn check(&self, keys: &Keys) -> Result<()> {
@@ -475,7 +505,7 @@ mod tests {
         *device = Replica::load(&head, table.values().cloned()).unwrap();
         let all = |r: &Replica| {
             let waiting: BTreeSet<Id> = r.waiting.union(&r.sent).copied().collect();
-            (r.records.clone(), r.seen.clone(), waiting, r.removed.clone(), r.old.clone(), r.version, r.clock)
+            (r.records.clone(), r.seen.clone(), waiting, r.removed.clone(), r.old.clone(), r.version, r.floor, r.clock)
         };
         assert_eq!(all(device), all(&before));
     }
@@ -506,7 +536,7 @@ mod tests {
             let id = keys.record_id("page", std::slice::from_ref(&name));
             // The clocks differ, and one of them jumps around.
             let ms = if device.device == 1 { 1000 + step } else { u64::from(roll(5000)) };
-            match roll(11) {
+            match roll(12) {
                 0 => {
                     device.offer(&keys, "page", &[&name], &[("title", json!(roll(50)))], ms).unwrap();
                 }
@@ -525,6 +555,7 @@ mod tests {
                         server.take(&push);
                     }
                 }
+                10 => device.restart(),
                 // Saved and read again.
                 _ => reopen(device, table),
             }
@@ -588,6 +619,10 @@ mod tests {
         check("a version from the future", &|p| p.version += 1);
         assert_eq!(a.pulled(&keys, &[old.give(0)]), Err(Error::Tampered), "back to an older state");
         assert_eq!(a.pulled(&keys, &[Server::default().give(0)]), Err(Error::Tampered), "emptied");
+        let mut again = a.clone();
+        again.restart();
+        assert_eq!(again.pulled(&keys, &[old.give(0)]), Err(Error::Tampered), "also after a new start");
+        assert!(again.pulled(&keys, &[server.give(0)]).is_ok());
         // What cannot be noticed: a new device gets an old state that is complete.
         assert!(b.pulled(&keys, &[old.give(0)]).is_ok());
         assert!(b.pulled(&Keys::new(keys.account, 1), &[server.give(0)]).is_err(), "another key");
@@ -641,6 +676,41 @@ mod tests {
         server.sync(&keys, &mut b);
         server.sync(&keys, &mut a);
         assert_eq!(titles(&a).len(), 3);
+    }
+
+    #[test]
+    fn a_new_start_keeps_what_was_done_meanwhile() {
+        let (keys, mut server, mut a, mut b) = start();
+        for name in ["kept", "removed", "deleted", "changed", "cleared"] {
+            a.put(&keys, "page", &[name], &[("title", json!("old"))], 1).unwrap();
+        }
+        server.sync(&keys, &mut a);
+        server.sync(&keys, &mut b);
+        let id = |name: &str| keys.record_id("page", &[name.to_owned()]);
+        b.put(&keys, "page", &["changed"], &[("title", json!("new"))], 5).unwrap();
+        b.remove(id("cleared"));
+        a.remove(id("removed"));
+        a.delete(id("deleted"), 6);
+        server.sync(&keys, &mut a);
+        // The server forgets that there was one.
+        server.records.retain(|_, r| !r.data.0.is_empty());
+        assert_eq!(b.clone().pulled(&keys, &[server.give(b.version)]), Err(Error::Tampered));
+        b.restart();
+        reopen(&mut b, &mut BTreeMap::new());
+        server.sync(&keys, &mut b);
+        server.sync(&keys, &mut a);
+        let mut all = titles(&b);
+        all.sort();
+        assert_eq!(all, ["changed \"new\"", "kept \"old\""]);
+        assert_eq!(titles(&a), titles(&b));
+        // The time of the deletion goes later, and everywhere.
+        assert!(a.is_deleted(id("deleted")) && b.is_deleted(id("deleted")));
+        b.tidy(6);
+        assert!(b.is_deleted(id("deleted")));
+        b.tidy(7);
+        server.sync(&keys, &mut b);
+        server.sync(&keys, &mut a);
+        assert!(!a.is_deleted(id("deleted")) && a.seen.len() == 2 && titles(&a) == titles(&b));
     }
 
     #[test]

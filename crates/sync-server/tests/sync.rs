@@ -42,10 +42,10 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
-        Self::with(SignUp::Open, 100 << 20)
+        Self::with(SignUp::Open, 100 << 20, 200_000)
     }
 
-    fn with(sign_up: SignUp, max_bytes: u64) -> Self {
+    fn with(sign_up: SignUp, max_bytes: u64, max_records: u64) -> Self {
         static TURNS: [Mutex<()>; 2] = [Mutex::new(()), Mutex::new(())];
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let turn = TURNS[NEXT.fetch_add(1, Relaxed) % 2].lock().unwrap_or_else(|e| e.into_inner());
@@ -58,7 +58,7 @@ impl Server {
             domain: Some("sync.example.org".into()),
             address_header: Some("x-from".into()),
             max_bytes,
-            max_records: 200_000,
+            max_records,
             max_feedback: 16 << 10,
         };
         let app = Arc::new(App::new(&new_secret(), &folder.join("sync.db"), config).unwrap());
@@ -319,13 +319,13 @@ fn signing_up_needs_the_code_from_the_email() {
 
 #[test]
 fn an_invitation_can_be_needed() {
-    let server = Server::with(SignUp::Invitation("moa".into()), 1 << 20);
+    let server = Server::with(SignUp::Invitation("moa".into()), 1 << 20, 200_000);
     let mut client = server.client();
     assert_eq!(problem(client.send_code(MAUI, "")), Problem::Closed);
     assert_eq!(problem(client.send_code("no address", "moa")), Problem::Bad);
     assert!(client.send_code(MAUI, "moa").is_ok());
     drop(server);
-    let server = Server::with(SignUp::Closed, 1 << 20);
+    let server = Server::with(SignUp::Closed, 1 << 20, 200_000);
     assert_eq!(problem(server.client().send_code(MAUI, "moa")), Problem::Closed);
     assert!(server.mails.lock().unwrap().is_empty());
 }
@@ -631,7 +631,7 @@ fn the_address_can_change() {
 
 #[test]
 fn pushes_that_do_not_fit_are_refused_as_a_whole() {
-    let server = Server::with(SignUp::Open, 1024);
+    let server = Server::with(SignUp::Open, 1024, 200_000);
     let (mut mac, keys, _) = server.sign_up(MAUI);
     let (mut hina, others, _) = server.sign_up("hina@example.org");
     let record = |id: u8, size: usize| (Id([id; 16]), Bytes(vec![1; size]));
@@ -655,6 +655,45 @@ fn pushes_that_do_not_fit_are_refused_as_a_whole() {
     let mut replica = Replica::new(&others, 1);
     assert!(hina.sync(&others, &mut replica).unwrap().is_empty() && replica.iter().count() == 0);
     assert_eq!(mac.sync(&keys, &mut Replica::new(&keys, 1)), Err(Error::Sealed));
+}
+
+#[test]
+fn what_was_removed_makes_room() {
+    let server = Server::with(SignUp::Open, 100 << 20, 100);
+    let (mut mac, keys, _) = server.sign_up(MAUI);
+    let mut on_mac = Replica::new(&keys, 1);
+    let ids: Vec<Id> = (0..60).map(|i| bookmark(&mut on_mac, &keys, &format!("https://{i}.nz/"), "A")).collect();
+    mac.sync(&keys, &mut on_mac).unwrap();
+    let (mut laptop, _) = server.sign_in();
+    let mut on_laptop = Replica::new(&keys, 2);
+    laptop.sync(&keys, &mut on_laptop).unwrap();
+    // Away for a while, with something of its own.
+    bookmark(&mut on_laptop, &keys, "https://laptop.nz/", "Laptop");
+    bookmark(&mut on_laptop, &keys, "https://50.nz/", "Fifty");
+    for round in 0..10 {
+        ids.iter().take(40).for_each(|id| on_mac.remove(*id));
+        mac.sync(&keys, &mut on_mac).unwrap();
+        for i in 0..40 {
+            bookmark(&mut on_mac, &keys, &format!("https://{i}.nz/{round}"), "B");
+        }
+        let changed = mac.sync(&keys, &mut on_mac).unwrap();
+        assert!(changed.is_empty());
+        on_mac
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !ids.contains(id))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .for_each(|id| on_mac.remove(id));
+        assert!(mac.info().unwrap().records <= 100);
+    }
+    let version = on_laptop.version();
+    assert!(laptop.has_news(&keys, version).unwrap());
+    laptop.sync(&keys, &mut on_laptop).unwrap();
+    mac.sync(&keys, &mut on_mac).unwrap();
+    laptop.sync(&keys, &mut on_laptop).unwrap();
+    assert_eq!(titles(&on_mac), titles(&on_laptop));
+    assert!(titles(&on_mac).len() == 21 && titles(&on_mac).contains(&"https://50.nz/ Fifty".into()));
 }
 
 #[test]

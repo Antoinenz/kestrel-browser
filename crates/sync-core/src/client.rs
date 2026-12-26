@@ -224,7 +224,10 @@ impl<'a> Client<'a> {
     /// Whether the server has anything newer. Only a hint: nothing is checked.
     pub fn has_news(&mut self, keys: &Keys, version: u64) -> Result<bool> {
         let ask = Pull { epoch: keys.epoch, since: version, after: None };
-        Ok(self.tell::<Pulled>("/v1/pull", &ask)?.version != version)
+        match self.tell::<Pulled>("/v1/pull", &ask) {
+            Err(Error::Server(Problem::Start)) => Ok(true),
+            answer => Ok(answer?.version != version),
+        }
     }
 
     /// Fetches, merges and sends, until there is nothing left to do. Gives the records that are different now.
@@ -259,7 +262,15 @@ impl<'a> Client<'a> {
         let mut ask = Pull { epoch: keys.epoch, since: replica.version(), after: None };
         let mut parts: Vec<Pulled> = vec![];
         loop {
-            let part: Pulled = self.tell("/v1/pull", &ask)?;
+            let part: Pulled = match self.tell("/v1/pull", &ask) {
+                Err(Error::Server(Problem::Start)) if ask.since > 0 => {
+                    replica.restart();
+                    ask = Pull { since: 0, after: None, ..ask };
+                    parts.clear();
+                    continue;
+                }
+                answer => answer?,
+            };
             let next = part.records.last().map(|r| (r.version, r.id));
             let more = part.more;
             parts.push(part);

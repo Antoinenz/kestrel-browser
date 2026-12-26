@@ -75,6 +75,8 @@ pub enum Problem {
     Prove,
     /// There is something newer. Pull first.
     Behind,
+    /// The server has forgotten what was removed since. Pull again from 0.
+    Start,
     /// The account key was replaced. Sign in again.
     Epoch,
     /// No more room.

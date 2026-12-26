@@ -223,7 +223,7 @@ fn failed(problem: Problem) -> Response {
         Problem::Bad => 400,
         Problem::SignIn => 401,
         Problem::Prove | Problem::Closed => 403,
-        Problem::Behind | Problem::Epoch => 409,
+        Problem::Behind | Problem::Start | Problem::Epoch => 409,
         Problem::Full => 413,
         Problem::Slow => 429,
         Problem::Broken => 500,

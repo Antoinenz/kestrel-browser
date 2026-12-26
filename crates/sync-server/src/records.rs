@@ -20,10 +20,13 @@ impl App {
         let mut db = self.db();
         let look = db.transaction()?;
         let space = params![who.account.0, ask.epoch];
-        let (version, head) =
-            look.query_row("SELECT version, head FROM space WHERE account = ? AND epoch = ?", space, |r| {
-                Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?))
+        let (version, head, start) =
+            look.query_row("SELECT version, head, start FROM space WHERE account = ? AND epoch = ?", space, |r| {
+                Ok((r.get(0)?, r.get::<_, Vec<u8>>(1)?, r.get::<_, u64>(2)?))
             })?;
+        if ask.since > 0 && ask.since < start {
+            return Err(Problem::Start.into());
+        }
         let (after, id) = ask.after.map_or((ask.since, [0xff; 16]), |(version, id)| (version, id.0));
         let mut query = look.prepare_cached(
             "SELECT id, version, data FROM record WHERE account = ? AND epoch = ? AND (version, id) > (?, ?)
@@ -84,6 +87,16 @@ impl App {
                 records += u64::from(before.is_none());
                 bytes = bytes - before.unwrap_or(0) + data.0.len() as u64;
                 save.execute(params![who.account.0, push.epoch, id.0, push.version, data.0])?;
+            }
+        }
+        // What was removed takes no room for long. Devices that were away meanwhile start again.
+        if records > self.config.max_records / 4 * 3 {
+            let empty = "DELETE FROM record WHERE account = ? AND epoch = ? AND version < ? AND length(data) = 0";
+            let gone = change.execute(empty, params![who.account.0, push.epoch, push.version])?;
+            if gone > 0 {
+                records -= gone as u64;
+                let start = "UPDATE space SET start = ? WHERE account = ? AND epoch = ?";
+                change.execute(start, params![version, who.account.0, push.epoch])?;
             }
         }
         if records > self.config.max_records || bytes > self.config.max_bytes {
