@@ -1,6 +1,7 @@
 //! What the apps can call. Calls are coarse and carry plain data; all decisions stay in `browser-core`.
 
 mod import;
+mod report;
 mod storage;
 
 use browser_core::{

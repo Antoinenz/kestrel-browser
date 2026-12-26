@@ -21,4 +21,7 @@ bindgen = ["uniffi/cli"]
 
 [dependencies]
 browser-core = { path = "../browser-core" }
+data-encoding = "2"
+serde_json = "1"
+sync-core = { path = "../sync-core" }
 uniffi = "0.33"
