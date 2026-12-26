@@ -29,6 +29,8 @@ final class Checks {
             case "--check-side": await checks.tabsAtTheSide()
             case "--check-typing": await checks.typing()
             case "--check-home": await checks.homePage()
+            case "--check-motion": await checks.motion()
+            case "--check-loading": await checks.loading()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -1085,6 +1087,342 @@ final class Checks {
         }
     }
 
+    // MARK: Movement
+
+    /// What the strip shows, down to its layers.
+    private struct Seen {
+        let window: BrowserWindow
+        var root: RootView { window.root! }
+        var strip: TabStrip { window.strip }
+        static func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        private static func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.mask.map { [$0] } ?? []) + (layer.sublayers ?? []).flatMap(layers) }
+        var items: [TabItem] { Self.views(strip).compactMap { $0 as? TabItem } }
+        func item(_ tab: Tab?) -> TabItem { items.first { $0.tab === tab && !$0.isLeaving }! }
+        var plus: NSView { Self.views(strip).first { $0 is StripButton && !($0.superview is TabItem) }! }
+        var moving: [String] { Self.layers(strip.layer!).flatMap { $0.animationKeys() ?? [] } }
+        func ring(_ tab: Tab?) -> CAShapeLayer? { item(tab).layer!.sublayers!.lazy.compactMap { $0 as? CAShapeLayer }.first }
+        func icon(_ tab: Tab?) -> CALayer { Self.views(item(tab)).first { $0 is NSImageView }!.layer! }
+        /// What AppKit does at the end of every turn of the run loop.
+        func settle() { root.layoutSubtreeIfNeeded(); CATransaction.flush() }
+        /// Waits until nothing moves, and says how long that took.
+        @discardableResult func calm() async -> Double {
+            let start = CACurrentMediaTime()
+            while !moving.isEmpty || items.contains(where: \.isLeaving), CACurrentMediaTime() - start < 3 { await rest(0.01) }
+            return CACurrentMediaTime() - start
+        }
+        func rest(_ time: Double = 0.3) async { try? await Task.sleep(for: .seconds(time)) }
+    }
+    /// Stops the clock of the strip, makes the change, then shows it this much later.
+    private func still(_ see: Seen, _ name: String, at time: Double = 0.06, isTidy: Bool = true, _ change: () -> Void) async {
+        let layer = see.strip.layer!, now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        (layer.speed, layer.timeOffset) = (0, now)
+        see.settle()
+        change()
+        see.settle()
+        layer.timeOffset = now + time
+        CATransaction.flush()
+        let tabs = see.items.filter { !$0.isLeaving }.map { $0.layer!.presentation()!.frame }
+        expect(zip(tabs, tabs.dropFirst()).allSatisfy { !$0.insetBy(dx: 0.5, dy: 3).intersects($1.insetBy(dx: 0.5, dy: 3)) } || !isTidy, "\(name): the tabs do not overlap on the way")
+        await picture(see.window, name)
+        (layer.speed, layer.timeOffset) = (1, 0)
+        see.settle()
+        await see.rest()
+    }
+
+    private func motion() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        Motion.chosen = .all
+        let window = session.newWindow(), see = Seen(window: window), root = see.root, strip = see.strip, plus = see.plus
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        func middle(_ values: [Double]) -> Double { values.sorted()[values.count / 2] }
+        strip.isDim = false
+        see.settle()
+        await see.rest()
+
+        // A new tab
+        for _ in 0..<2 { window.newTab(nil); see.settle() }
+        await see.calm()
+        expect(see.moving.isEmpty, "nothing moves when nothing happens \(see.moving)")
+        let old = plus.frame
+        // Slower, so that a busy Mac does not miss it.
+        strip.layer!.speed = 0.1
+        window.newTab(nil)
+        expect(window.window.firstResponder === window.omnibox.field.currentEditor(), "a new tab leaves the address field ready for typing")
+        see.settle()
+        let new = see.item(window.selected)
+        expect(new.frame.minX == old.minX && plus.frame.minX == new.frame.maxX + Look.gap && new.frame.width == 217, "it is at its place at once \(new.frame) \(plus.frame)")
+        expect(strip.hitTest(root.convert(NSPoint(x: 0, y: 0), from: strip).applying(.init(translationX: new.frame.midX, y: new.frame.midY))) != nil, "and can be clicked there")
+        expect(Set(new.layer!.animationKeys() ?? []).isSuperset(of: ["position", "bounds.size.width", "opacity"]) && plus.layer?.animation(forKey: "position") != nil, "while the picture of it still grows \(new.layer!.animationKeys() ?? [])")
+        await see.rest(0.5)
+        let seen = new.layer!.presentation()!, seenPlus = plus.layer!.presentation()!
+        expect(seen.bounds.width < 217 && seen.opacity < 1 && seenPlus.frame.minX < plus.frame.minX, "halfway it is \(Int(seen.bounds.width)) wide")
+        // The next change starts from there.
+        window.newTab(nil)
+        see.settle()
+        let after = plus.layer!.presentation()!.frame.minX
+        expect(abs(after - seenPlus.frame.minX) < 25 && plus.layer!.animationKeys() == ["position"], "a second one goes on from what is seen \(Int(seenPlus.frame.minX)) \(Int(after)) of \(Int(plus.frame.minX))")
+        strip.layer!.speed = 1
+        await see.calm()
+        window.close(window.selected!)
+        see.settle()
+        let calm = await see.calm()
+        expect(see.moving.isEmpty, "then everything rests, after \(Int(calm * 1000)) ms \(see.moving)")
+
+        // Closing
+        let third = window.tabs[2], before = see.item(third).frame
+        window.close(third)
+        see.settle()
+        expect(see.item(window.tabs[2]).frame == before && see.item(window.tabs[2]).layer!.animation(forKey: "position") != nil, "the next tab is in the place of a closed one, and slides there")
+        expect(see.items.count == window.tabs.count + 1 && see.items.filter(\.isLeaving).allSatisfy { $0.hitTest(NSPoint(x: before.midX, y: before.midY)) == nil }, "the closed one is only a picture")
+        await see.calm()
+        expect(see.items.count == window.tabs.count && see.moving.isEmpty, "and soon gone")
+
+
+        // How it looks on the way
+        for (look, name) in [(NSAppearance.Name.aqua, "light"), (.darkAqua, "dark")] {
+            NSApp.appearance = NSAppearance(named: look)
+            await still(see, "70-opening-\(name)") { window.newTab(nil) }
+            await still(see, "71-closing-\(name)") { window.close(window.tabs[1]) }
+        }
+        await still(see, "72-pinning-dark", isTidy: false) { window.pin(window.tabs[2], true) }
+
+        // Moving one by hand
+        func press(_ tab: Tab) -> NSRect {
+            let frame = see.item(tab).frame, at = see.item(tab).superview!.convert(NSPoint(x: frame.midX, y: frame.midY), to: nil)
+            strip.press(tab, NSEvent.mouseEvent(with: .leftMouseDown, location: at, modifierFlags: [], timestamp: 0, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!)
+            return frame
+        }
+        let moved = window.tabs[1], from = press(moved), other = window.tabs[2]
+        strip.pull(to: NSPoint(x: from.midX + 150, y: 14))
+        see.settle()
+        expect(window.tabs[2] === moved && see.item(moved).frame.minX == from.minX + 150 && see.item(moved).layer!.animation(forKey: "position") == nil, "a tab that is dragged stays under the pointer")
+        expect(see.item(other).frame.minX == from.minX && see.item(other).layer!.animation(forKey: "position") != nil, "the others slide out of its way")
+        await still(see, "73-dragging-dark", isTidy: false) { strip.pull(to: NSPoint(x: from.midX + 160, y: 14)) }
+        strip.release()
+        see.settle()
+        expect(see.item(moved).frame.minX == from.minX + 220 && see.item(moved).layer!.animation(forKey: "position") != nil, "and it settles when it is let go")
+        await see.rest()
+
+        // Many at once
+        for _ in 0..<100 { window.newTab(nil) }
+        see.settle()
+        // The one that was selected may still lose its colour.
+        expect(Set(see.moving).isSubset(of: ["backgroundColor"]) && see.items.count == window.tabs.count, "a hundred new tabs are just there \(see.moving.count)")
+        var most = 0
+        for _ in 0..<30 { window.close(window.tabs[3]); see.settle(); most = max(most, see.items.count - window.tabs.count) }
+        let busy = see.moving.count
+        await see.calm()
+        expect(most <= 3 && see.items.count == window.tabs.count && see.moving.isEmpty, "of 30 closed quickly nothing is left (\(most) pictures at most, \(busy) animations)")
+        window.window.orderOut(nil)
+        window.close(window.tabs[3])
+        see.settle()
+        expect(see.items.count == window.tabs.count, "nor of one closed in a hidden window")
+        window.window.orderBack(nil)
+
+        // The pointer
+        func filled() -> Int { see.items.filter(\.isHovered).count }
+        while window.tabs.count > 2 { window.close(window.tabs.last!) }
+        see.settle()
+        var at = plus.superview!.convert(NSPoint(x: plus.frame.midX, y: 14), to: nil)
+        strip.pointer = { at }
+        var highest = 0
+        for i in 0..<25 { window.newTab(nil); see.settle(); if i % 5 == 0 { strip.pointerMoved() }; highest = max(highest, filled()) }
+        expect(highest == 1 && filled() == 1, "with the pointer resting on the strip, one tab at most is lit \(highest) \(filled())")
+        expect(see.items.filter(\.hasLine).count == window.tabs.count - 4 && see.items.allSatisfy { !$0.clipsToBounds }, "there is a line between two plain ones, and none beside a filled one")
+        await picture(window, "74-pointer-dark")
+        strip.isDim = true
+        await picture(window, "80-behind-dark")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await picture(window, "81-behind-light")
+        strip.isDim = false
+        let lit = see.items.first(where: \.isHovered)!, i = window.tabs.firstIndex(of: lit.tab!)!
+        strip.close(lit)
+        see.settle()
+        expect(filled() == 1 && see.item(window.tabs[i]).isHovered && see.item(window.tabs[i]).frame.minX == lit.frame.minX, "closing it with the mouse puts the next one under the pointer")
+        at = NSPoint(x: 600, y: 300)
+        strip.pointerMoved()
+        expect(filled() == 0, "and none is lit when the pointer leaves")
+
+        // Costs
+        for count in [5, 60] {
+            while window.tabs.count > count { window.close(window.tabs.last!) }
+            while window.tabs.count < count { window.newTab(nil) }
+            see.settle()
+            await see.rest()
+            var times: [Motion.Amount: (open: [Double], lay: [Double])] = [:]
+            for _ in 0..<8 {
+                for amount in [Motion.Amount.none, .all] {
+                    Motion.chosen = amount
+                    let start = CACurrentMediaTime()
+                    window.newTab(nil)
+                    let opened = CACurrentMediaTime()
+                    root.layoutSubtreeIfNeeded()
+                    times[amount, default: ([], [])].open.append((opened - start) * 1000)
+                    times[amount, default: ([], [])].lay.append((CACurrentMediaTime() - opened) * 1000)
+                    await see.calm()
+                    window.close(window.selected!)
+                    see.settle()
+                    await see.calm()
+                }
+            }
+            Motion.chosen = .all
+            let (off, on) = (times[.none]!, times[.all]!)
+            print(String(format: "       with %d tabs, newTab takes %.2f ms without movement and %.2f ms with it, the layout after it %.2f and %.2f ms", count, middle(off.open), middle(on.open), middle(off.lay), middle(on.lay)))
+            expect(middle(on.open) < middle(off.open) * 1.3 + 0.3, "newTab is as fast with movement, among \(count) tabs")
+            expect(middle(on.lay) - middle(off.lay) < 4, "and the layout well within a frame")
+        }
+
+        // Less movement
+        while window.tabs.count > 4 { window.close(window.tabs.last!) }
+        see.settle()
+        await see.rest()
+        Motion.chosen = .fades
+        window.newTab(nil)
+        see.settle()
+        expect(Set(see.moving).isSubset(of: ["opacity", "backgroundColor"]) && !see.moving.isEmpty, "with Reduce Motion a tab only fades in \(Set(see.moving))")
+        window.close(window.tabs[1])
+        see.settle()
+        expect(see.items.count == window.tabs.count, "and a closed one is gone at once")
+        Motion.chosen = .all
+        await see.rest()
+
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    private func loading() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        Motion.chosen = .all
+        let window = session.newWindow(), see = Seen(window: window), strip = see.strip
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        expect(strip.isDim, "tabs are grey in a window behind others")
+        strip.isDim = false
+        NSApp.appearance = NSAppearance(named: .darkAqua)
+        for _ in 0..<3 { window.newTab(nil) }
+        see.settle()
+        await see.rest()
+        let line = window.area.line, bar = line.layer!.sublayers![0], tab = window.selected!
+        window.go(to: site.appending(path: "slow"))
+        see.settle()
+        expect(see.ring(tab) != nil && see.ring(tab)!.presentation()?.opacity ?? 0 == 0 && see.icon(tab).presentation()?.opacity ?? 1 == 1, "at first a page that loads shows no sign of it")
+        await see.rest(0.5)
+        expect(see.ring(tab)?.presentation()?.opacity == 1 && see.icon(tab).presentation()?.opacity == 0 && see.ring(tab)?.animation(forKey: "turn") != nil, "then a ring turns in place of the icon")
+        let grown = bar.presentation()!.bounds.width
+        expect(bar.presentation()!.opacity == 1 && grown > 0 && grown < window.area.bounds.width, "and a line grows above the page (\(Int(grown)) of \(Int(window.area.bounds.width)))")
+        await picture(window, "75-loading-dark")
+        NSApp.appearance = NSAppearance(named: .aqua)
+        await until("the page loads") { !tab.isLoading }
+        see.settle()
+        expect(see.ring(tab) == nil && see.icon(tab).opacity == 1, "the ring is gone with it")
+        await see.rest(0.6)
+        expect(bar.presentation()!.opacity == 0 && line.since == nil && bar.animationKeys() == nil && see.moving.isEmpty, "and the line too, and nothing moves any more")
+        // Sampled all the way.
+        var shown: Float = 0
+        window.go(to: site.appending(path: "other"))
+        while tab.isLoading { shown = max(shown, see.ring(tab)?.presentation()?.opacity ?? 0); try? await Task.sleep(for: .milliseconds(5)) }
+        print("       the quick page's ring got to", shown)
+        let quick = window.selected!
+        window.newTab(nil)
+        window.go(to: site.appending(path: "slow"))
+        await see.rest(0.5)
+        await picture(window, "76-loading-light")
+        let slow = window.selected!
+        await until("the other page loads") { !slow.isLoading }
+        await until("the first has its picture") { quick.picture != nil && quick.webView?.superview == nil }
+        window.select(quick)
+        await until("so has the slow one") { slow.picture != nil && slow.webView?.superview == nil }
+        await window.sleep([slow])
+        see.settle()
+        let home = see.item(quick).frame
+        strip.pointer = { strip.convert(NSPoint(x: home.midX, y: home.midY), to: nil) }
+        see.settle()
+        window.close(window.tabs[0])
+        see.settle()
+        await see.rest(0.25)
+        expect(see.item(slow).isHovered && slow.isAsleep, "a sleeping tab that comes to lie under the pointer sleeps on")
+        strip.pointerMoved()
+        await until("until the pointer moves there and rests") { !slow.isAsleep }
+        expect(see.ring(slow) == nil, "which shows no ring")
+        strip.pointer = { nil }
+        see.settle()
+        window.select(quick)
+        await until("it gets ready") { slow.isReady && !slow.isLoading }
+        await window.sleep([slow])
+        var rings = 0
+        window.select(slow)
+        see.settle()
+        while !slow.isReady { rings += see.ring(slow) == nil ? 0 : 1; await see.rest(0.01) }
+        expect(rings == 0, "a tab that wakes behind its picture shows no ring")
+        await until("it has loaded") { !slow.isLoading }
+
+        // At the side
+        UserDefaults.standard.register(defaults: ["tabsAtSide": true, "sideWidth": 200])
+        window.open(URLRequest(url: site.appending(path: "slow")), from: nil, select: false)
+        session.followSettings()
+        see.settle()
+        expect(Set(see.moving).isSubset(of: ["opacity", "turn"]), "going to the side is not animated \(Set(see.moving))")
+        await see.rest()
+        await still(see, "77-side-opening-light") { window.newTab(nil) }
+        await still(see, "78-side-closing-light") { window.close(window.tabs[2]) }
+        let row = see.item(window.tabs[2]), y = row.frame.minY
+        window.close(window.tabs[1])
+        see.settle()
+        expect(row.frame.minY == y - 32 && row.layer!.animation(forKey: "position") != nil, "the rows below a closed one move up")
+        await see.rest()
+        for _ in 0..<40 { window.newTab(nil) }
+        window.open(URLRequest(url: site.appending(path: "slow")), from: window.tabs[1], select: false)
+        see.settle()
+        await see.rest(0.3)
+        let hidden = window.tabs.first { $0.isLoading }!
+        expect(see.item(hidden).frame.maxY < 0 && see.ring(hidden) == nil, "a tab that is scrolled away has no ring")
+        window.select(window.tabs[1])
+        see.settle()
+        expect(see.ring(hidden) != nil, "until it is scrolled back")
+        UserDefaults.standard.register(defaults: ["tabsAtSide": false])
+        session.followSettings()
+        see.settle()
+
+        // While the app is stuck
+        await until("everything has loaded") { !hidden.isLoading }
+        while window.tabs.count > 4 { window.close(window.tabs.last!) }
+        see.settle()
+        await see.rest()
+        strip.layer!.speed = 0.05
+        strip.layer!.timeOffset = 0
+        window.newTab(nil)
+        see.settle()
+        await stuck(window)
+        strip.layer!.speed = 1
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// Takes two pictures from another thread while the main one does nothing.
+    private func stuck(_ window: BrowserWindow) async {
+        guard let content = try? await SCShareableContent.currentProcess, let target = content.windows.first(where: { $0.windowID == CGWindowID(window.window.windowNumber) }) else { return }
+        let c = SCStreamConfiguration(), filter = SCContentFilter(desktopIndependentWindow: target)
+        (c.width, c.height, c.showsCursor, c.ignoreShadowsSingleWindow) = (Int(window.window.frame.width), Int(window.window.frame.height), false, true)
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var images: [CGImage] = []
+        nonisolated(unsafe) let (f, s) = (filter, c)
+        DispatchQueue.global().async {
+            for _ in 0..<2 {
+                SCScreenshotManager.captureImage(contentFilter: f, configuration: s) { image, _ in
+                    if let image { images.append(image) }
+                    done.signal()
+                }
+                usleep(900_000)
+            }
+        }
+        let start = CACurrentMediaTime()
+        func block() { for _ in 0..<2 { _ = done.wait(timeout: .now() + 4) } }
+        block()
+        guard images.count == 2 else { return print("       no pictures while the main thread waited") }
+        let strips = images.map { NSBitmapImageRep(cgImage: $0.cropping(to: CGRect(x: 0, y: 0, width: $0.width, height: 34))!).representation(using: .png, properties: [:]) }
+        expect(strips[0] != strips[1], String(format: "tabs go on moving while the main thread is blocked for %.1f s", CACurrentMediaTime() - start))
+        if let to = ProcessInfo.processInfo.environment["CHECK_PICTURES"] {
+            for (i, strip) in strips.enumerated() { try? strip?.write(to: URL(filePath: to).appending(path: "79-stuck-\(i).png")) }
+        }
+    }
+
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
 
     // MARK: The new tab page
@@ -1353,6 +1691,7 @@ private enum TestSite {
         "/other": "<title>Other</title><style>body{margin:0;background:#0a7a4a;color:#fff;font:40px system-ui;padding:40px}</style>Another page",
         "/app": "<title>App</title>\(look)<div id=s></div><script>setTimeout(()=>s.innerHTML='Ready',100)</script>",
         "/notes": "Some notes",
+        "/slow": "<title>Slow</title>\(look)\(blocks(9))",
     ]
 
     static func start() async -> URL {
@@ -1364,7 +1703,11 @@ private enum TestSite {
                     let path = String(decoding: data ?? Data(), as: UTF8.self).split(separator: " ").dropFirst().first?.split(separator: "?").first.map(String.init) ?? ""
                     let body = pages[path].map { Data($0.utf8) } ?? files[path], extra = path == "/notes" ? "Content-Disposition: attachment; filename=notes.txt\r\n" : ""
                     let head = "HTTP/1.1 \(body == nil ? "404 Not Found" : "200 OK")\r\n\(extra)Content-Type: text/html; charset=utf-8\r\nContent-Length: \(body?.count ?? 0)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
-                    c.send(content: Data(head.utf8) + (body ?? Data()), completion: .contentProcessed { _ in c.cancel() })
+                    let all = Data(head.utf8) + (body ?? Data())
+                    guard path == "/slow" else { return c.send(content: all, completion: .contentProcessed { _ in c.cancel() }) }
+                    // Half now, half later.
+                    c.send(content: all.prefix(all.count / 2), completion: .idempotent)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { c.send(content: all.suffix(from: all.count / 2), completion: .contentProcessed { _ in c.cancel() }) }
                 }
             }
         }
