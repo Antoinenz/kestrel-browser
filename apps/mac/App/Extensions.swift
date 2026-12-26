@@ -23,6 +23,8 @@ import WebKit
     private(set) var running: [String: WKWebExtensionContext] = [:]
     /// Why one does not run.
     private(set) var troubles: [String: String] = [:]
+    /// Those that stop and start again right now. Their buttons keep their place.
+    private(set) var restarting: Set<String> = []
 
     @ObservationIgnored let controller: WKWebExtensionController
     @ObservationIgnored private let file: URL?
@@ -103,6 +105,19 @@ import WebKit
     func turnOn(_ id: String) async {
         change(id) { $0.isOn = true }
         if let one = known.first(where: { $0.id == id }) { await run(one) }
+    }
+    /// For one that hangs. What it has saved, its settings and its open pages stay.
+    func restart(_ id: String, in window: NSWindow? = nil) async {
+        guard let one = known.first(where: { $0.id == id }), one.isOn, restarting.insert(id).inserted else { return }
+        if let old = running.removeValue(forKey: id) { try? controller.unload(old) }
+        showButtons()
+        await run(one)
+        restarting.remove(id)
+        showButtons()
+        guard let trouble = troubles[id] else { return }
+        let alert = NSAlert()
+        (alert.messageText, alert.informativeText) = (String(localized: "“\(one.name)” did not start again"), trouble)
+        await alert.show(in: window)
     }
     /// When the profile is deleted.
     func stop() {

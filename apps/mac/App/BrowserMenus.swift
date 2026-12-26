@@ -60,13 +60,16 @@ extension BrowserWindow {
     }
     private func items(in shelf: Shelf) -> [NSMenuItem] {
         shelf.folders.map { folder in
-            .late(folder.name, "folder") { [weak self] in
+            let item = NSMenuItem.late(folder.name, "folder") { [weak self] in
                 guard let self else { return [] }
                 let all = NSMenuItem.action(String(localized: "Open All in New Tabs")) { [weak self] in
                     for page in folder.pages { if let url = URL(string: page.url) { self?.open(URLRequest(url: url), from: nil, select: false) } }
                 }
                 return items(in: folder) + (folder.pages.count > 1 ? [.separator(), all] : [])
             }
+            // In line with the pages, which have icons.
+            item.show(item.image)
+            return item
         } + items(for: shelf.pages.map { ($0.url, $0.title) })
     }
     private func items(for pages: [(url: String, title: String)]) -> [NSMenuItem] {
@@ -81,7 +84,7 @@ extension BrowserWindow {
     private func item(_ url: URL, _ title: String, _ open: @escaping (Bool) -> Void) -> NSMenuItem {
         let name = title.isEmpty ? url.absoluteString : title
         let item = NSMenuItem.action(name.count > 50 ? name.prefix(49) + "…" : name) { open(NSEvent.modifierFlags.contains(.command)) }
-        item.image = profile.icons.icon(for: url) ?? .menu("globe")
+        item.show(profile.icons.icon(for: url) ?? .menu("globe"))
         item.toolTip = url.absoluteString
         return item
     }
@@ -129,25 +132,36 @@ extension BrowserWindow {
         return menu
     }
 
-    /// Those that run, and which of them have a button of their own.
+    /// Those that run. Each can be opened, shown in the toolbar or not, and set up, all from its own line.
     func extensionsMenu() -> NSMenu {
         guard let extensions = profile.extensions else {
             let none = NSMenuItem(title: String(localized: "Private windows don’t use extensions"), action: nil, keyEquivalent: "")
             return NSMenu([none, .separator(), Command.extensions.item(for: self)])
         }
-        let running = extensions.known.compactMap { one in extensions.running[one.id].map { (one, $0) } }
-        let items = running.map { one, context in
-            let item = NSMenuItem.action(one.name) { [weak self] in context.performAction(for: self?.selected) }
-            item.image = extensions.icon(one, for: selected)
+        let items = extensions.known.filter { extensions.running[$0.id] != nil }.map { one in
+            let item = NSMenuItem.action(one.name) { [weak self] in extensions.running[one.id]?.performAction(for: self?.selected) }
+            item.view = ExtensionRow(one, in: extensions, icon: extensions.icon(one, for: selected)) { [weak self] in self?.showOptions(ofExtension: one.id) }
             return item
         }
-        let pins = running.map { one, _ in
-            let item = NSMenuItem.action(one.name) { extensions.setInToolbar(one.id, !one.isInToolbar) }
-            item.state = one.isInToolbar ? .on : .off
-            return item
-        }
-        let toolbar: [NSMenuItem] = pins.isEmpty ? [] : [.separator(), .holder(String(localized: "Show in Toolbar"), "pin", NSMenu(pins))]
-        return NSMenu(items + toolbar + (items.isEmpty ? [] : [.separator()]) + [Command.extensions.item(for: self)])
+        let menu = NSMenu(items + (items.isEmpty ? [] : [.separator()]) + [Command.extensions.item(for: self)])
+        menu.delegate = RowLighter.shared
+        return menu
+    }
+    private func showOptions(ofExtension id: String) {
+        if let url = profile.extensions?.running[id]?.optionsPageURL { open(URLRequest(url: url), from: selected, select: true) }
+    }
+
+    /// For a right click on the button of an extension.
+    func menu(forExtension id: String) -> NSMenu {
+        guard let extensions = profile.extensions, let one = extensions.known.first(where: { $0.id == id }), let context = extensions.running[id] else { return extensionsMenu() }
+        let own = context.action(for: selected)?.menuItems ?? []
+        let options = NSMenuItem.action(String(localized: "Options…")) { [weak self] in self?.showOptions(ofExtension: id) }
+        let pin = NSMenuItem.action(one.isInToolbar ? String(localized: "Remove from Toolbar") : String(localized: "Show in Toolbar")) { extensions.setInToolbar(id, !one.isInToolbar) }
+        let restart = NSMenuItem.action(String(localized: "Restart Extension")) { [weak self] in Task { await extensions.restart(id, in: self?.window) } }
+        restart.toolTip = String(localized: "Stops it and starts it again. Its settings stay.")
+        let off = NSMenuItem.action(String(localized: "Turn Off")) { extensions.turnOff(id) }
+        return NSMenu([.sectionHeader(title: one.name)] + own + (own.isEmpty ? [] : [.separator()])
+            + (context.optionsPageURL == nil ? [] : [options]) + [pin, .separator(), restart, off, .separator(), Command.extensions.item(for: self)])
     }
 
     /// For a right click on an empty place among the tabs.
@@ -253,5 +267,75 @@ private final class ZoomRow: NSView {
         lay(value, width - 120, y, 48, h)
         lay(more, width - 72, 1, 26, 26)
         lay(full, width - 38, 1, 26, 26)
+    }
+}
+
+/// Tells lines of our own when they are chosen, which a menu only does for its own.
+private final class RowLighter: NSObject, NSMenuDelegate {
+    static let shared = RowLighter()
+    func menu(_ menu: NSMenu, willHighlight item: NSMenuItem?) {
+        for one in menu.items { (one.view as? ExtensionRow)?.isLit = one === item }
+    }
+}
+
+/// `icon  Name      pin  options`. The menu stays open while pinning, and a click beside the buttons opens the extension.
+final class ExtensionRow: NSView {
+    private let id: String, extensions: Extensions, showOptions: () -> Void
+    private let picture = NSImageView(), label: NSTextField
+    let pin = IconButton("", ""), options = IconButton("gearshape", String(localized: "Options"))
+    var isLit = false { didSet { if isLit != oldValue { show() } } }
+
+    init(_ one: Extensions.Known, in extensions: Extensions, icon: NSImage?, showOptions: @escaping () -> Void) {
+        (id, self.extensions, self.showOptions) = (one.id, extensions, showOptions)
+        label = NSTextField(labelWithString: one.name)
+        super.init(frame: .zero)
+        picture.image = icon
+        label.font = .menuFont(ofSize: 0)
+        label.lineBreakMode = .byTruncatingTail
+        (pin.target, pin.action, options.target, options.action) = (self, #selector(turnPin), self, #selector(open))
+        options.isEnabled = extensions.running[id]?.optionsPageURL != nil
+        for view in [picture, label, pin, options] { addSubview(view) }
+        setFrameSize(NSSize(width: max(250, min(380, label.intrinsicContentSize.width + 36 + 80)), height: 30))
+        autoresizingMask = .width
+        show()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override var isFlipped: Bool { true }
+
+    private func show() {
+        let isPinned = extensions.known.first { $0.id == id }?.isInToolbar == true
+        pin.show(isPinned ? "pin.fill" : "pin", isPinned ? String(localized: "Remove from Toolbar") : String(localized: "Show in Toolbar"))
+        label.textColor = isLit ? .selectedMenuItemTextColor : .labelColor
+        options.contentTintColor = isLit ? .selectedMenuItemTextColor : nil
+        pin.contentTintColor = isLit ? .selectedMenuItemTextColor : isPinned ? .controlAccentColor : nil
+        needsDisplay = true
+    }
+    @objc private func turnPin() {
+        extensions.setInToolbar(id, extensions.known.first { $0.id == id }?.isInToolbar != true)
+        show()
+    }
+    @objc private func open() { leave { self.showOptions() } }
+    /// Once the menu is gone.
+    private func leave(_ then: @escaping @MainActor () -> Void) {
+        enclosingMenuItem?.menu?.cancelTracking()
+        outsideOfTasks(then)
+    }
+    override func mouseUp(with event: NSEvent) {
+        guard bounds.contains(convert(event.locationInWindow, from: nil)), let item = enclosingMenuItem, let action = item.action else { return }
+        let target = item.target
+        leave { _ = target?.perform(action, with: item) }
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        guard isLit else { return }
+        NSColor.selectedContentBackgroundColor.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 7, yRadius: 7).fill()
+    }
+    override func layout() {
+        super.layout()
+        let h = label.intrinsicContentSize.height, width = bounds.width
+        lay(picture, 14, (bounds.height - 16) / 2, 16, 16)
+        lay(label, 36, ((bounds.height - h) / 2).rounded(), width - 36 - 76, h)
+        lay(pin, width - 70, 2, 26, 26)
+        lay(options, width - 40, 2, 26, 26)
     }
 }

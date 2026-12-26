@@ -12,7 +12,7 @@ struct ExtensionsPage: View {
         VStack(alignment: .leading, spacing: 14) {
             if session.profiles.all.count > 1 {
                 Picker("Extensions of:", selection: Binding { info.id } set: { chosen = $0 }) {
-                    ForEach(session.profiles.all, id: \.id) { one in Label { Text(one.name) } icon: { Image(nsImage: one.picture(16)) }.tag(one.id) }
+                    ForEach(session.profiles.all, id: \.id) { one in Label { Text(one.name) } icon: { Image(nsImage: session.profiles.picture(one, 16)) }.tag(one.id) }
                 }
                 .fixedSize()
             }
@@ -111,6 +111,7 @@ private struct ExtensionsList: View {
                 Toggle("Show in the toolbar", isOn: Binding { known.isInToolbar } set: { extensions.setInToolbar(row.id, $0) }).disabled(!known.isOn)
                 HStack {
                     if let url = extensions.running[row.id]?.optionsPageURL { Button("Options…") { AppDelegate.shared?.visit(url) } }
+                    if known.isOn { Button("Restart") { Task { await extensions.restart(row.id, in: window) } }.disabled(extensions.restarting.contains(row.id)) }
                     Button(known.isFromSafari ? "Delete Its Data…" : "Remove…") { remove(known) }
                 }
             }

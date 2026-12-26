@@ -70,16 +70,20 @@ final class Toolbar: NSView {
     }
     func showExtensions() {
         guard let all = browser.profile.extensions else { return }
-        let shown = all.known.filter { $0.isInToolbar && all.running[$0.id] != nil }
+        let shown = all.known.filter { $0.isInToolbar && (all.running[$0.id] != nil || all.restarting.contains($0.id)) }
         for old in own where !shown.contains(where: { $0.id == old.id }) { old.button.removeFromSuperview() }
         own = shown.map { one in
             let button = own.first { $0.id == one.id }?.button ?? {
                 let new = ExtensionButton("", "")
                 (new.target, new.action, new.identifier) = (self, #selector(useExtension), .init(one.id))
-                new.makeMenu = { [weak self] in self?.browser.extensionsMenu() }
+                new.makeMenu = { [weak self] in self?.browser.menu(forExtension: one.id) }
                 addSubview(new)
                 return new
             }()
+            guard !all.restarting.contains(one.id) else {
+                (button.badge, button.isEnabled) = ("", false)
+                return (one.id, button)
+            }
             let action = all.running[one.id]?.action(for: browser.selected)
             button.show(all.icon(one, for: browser.selected), action?.label.isEmpty == false ? action!.label : one.name)
             button.badge = action?.badgeText ?? ""
@@ -100,11 +104,10 @@ final class Toolbar: NSView {
         downloads.show(browser.session.downloads.isRunning ? "arrow.down.circle.dotted" : "arrow.down.circle", String(localized: "Downloads"))
         needsLayout = true
     }
-    /// With only one there is nothing to tell apart.
     func showProfile() {
         let all = browser.session.profiles
         if browser.profile.id == nil { profile.show("hand.raised.circle", String(localized: "Private Window")) }
-        else if all.all.count > 1, let info = all[browser.profile.id] { profile.show(info.picture(18), info.name) }
+        else if let info = all[browser.profile.id] { profile.show(all.picture(info, 20), info.name) }
         else { profile.show("person.crop.circle", String(localized: "Profile")) }
     }
     func showUpdate() {

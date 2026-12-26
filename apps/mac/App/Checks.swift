@@ -30,6 +30,7 @@ final class Checks {
             case "--check-side": await checks.tabsAtTheSide()
             case "--check-typing": await checks.typing()
             case "--check-address": await checks.address()
+            case "--check-edges": await checks.edges()
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
@@ -376,7 +377,7 @@ final class Checks {
 
     // MARK: Menus
 
-    private func names(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.view == nil ? $0.title : "(view)" } }
+    private func names(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "-" : $0.view == nil || !$0.title.isEmpty ? $0.title : "(view)" } }
     /// Items that do nothing when they are chosen.
     private func dead(_ menu: NSMenu) -> [String] {
         menu.items.flatMap { item -> [String] in
@@ -458,6 +459,9 @@ final class Checks {
             choose("Download Linked File", in: file)
             await until("a link is downloaded") { FileManager.default.fileExists(atPath: self.session.downloads.folder.appending(path: "notes.txt").path) }
         } else { expect(false, "a right click on a file opens a menu") }
+        if let (_, field) = await rightClick(on: "textarea", first: "const t = document.querySelector('textarea'); t.value = 'kestrel'; t.focus(); t.select()") {
+            print("      ", field.items.map { $0.identifier?.rawValue ?? "-" }.joined(separator: " | "), field.automaticallyInsertsWritingToolsItems)
+        }
         if let (_, words) = await rightClick(on: "h2", first: "getSelection().selectAllChildren(document.querySelector('h2'))") {
             expect(names(words).contains("Search DuckDuckGo for “Part 0”"), "selected words can be searched for")
         } else { expect(false, "a right click on words opens a menu") }
@@ -763,6 +767,64 @@ final class Checks {
 
     // MARK: The address
 
+    // MARK: The edges of the page
+
+    private func edges() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = windowForClicks().0, area = window.area
+        func set(_ values: [String: Any]) { UserDefaults.standard.register(defaults: values); session.followSettings(); window.window.layoutIfNeeded() }
+        var preview: NSView? { window.window.layoutIfNeeded(); return area.subviews.first { "\(type(of: $0))".contains("LinkPreview") } }
+        func room() async -> Int { await js(window.selected, "return innerWidth - document.documentElement.clientWidth") as? Int ?? -1 }
+        await load("article", "Article", in: window)
+
+        // The scrollbar. Someone without a mouse has one that takes no room.
+        let isThere = NSScroller.preferredScrollerStyle == .legacy
+        expect(await room() == (isThere ? 13 : 0), "the scrollbar is slim, where it takes room at all \(await room())")
+        if #available(macOS 27, *) {
+            let own = window.selected?.webView?.effectiveCornerRadii?.bottomRight ?? 0
+            expect(own > 0 && own == area.layer?.cornerRadius, "the page knows its corners, so that WebKit keeps the bar out of them \(own)")
+        }
+        TestSite.files["/bare"] = Data("<title>Bare</title><style>:root{scrollbar-width:none}</style><div style='height:3000px'>Bare".utf8)
+        await load("bare", "Bare", in: window)
+        expect(await room() == 0, "a page can still do without")
+        await load("article", "Article", in: window)
+
+        // Where a link leads
+        let link = URL(string: "https://example.com/a/link/that/leads/somewhere")!, long = URL(string: "https://example.com/" + String(repeating: "long-", count: 200))!
+        area.pointer = { NSPoint(x: 400, y: 100) }
+        area.showLink(link)
+        expect(preview.map { $0.frame.minX == 0 && $0.frame.maxY == area.bounds.height } == true, "it says in the corner where a link leads \(preview?.frame ?? .zero)")
+        if let label = preview?.subviews.first as? NSTextField { expect(label.cell!.expansionFrame(withFrame: label.bounds, in: label).isEmpty, "all of it") }
+        for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] {
+            NSApp.appearance = NSAppearance(named: look)
+            await picture(window, "96-link-\(name)")
+        }
+        area.showLink(long)
+        expect(preview.map { $0.frame.width <= (area.bounds.width * 0.6).rounded(.up) } == true, "however long its address")
+        area.pointer = { NSPoint(x: 40, y: area.bounds.height - 8) }
+        area.showLink(link)
+        expect(preview?.frame.maxX == area.bounds.width, "and in the other corner, if the link is in this one")
+        await picture(window, "97-link-other-side")
+        set(["showsLinks": false])
+        expect(preview == nil, "the setting takes it away")
+        area.showLink(link)
+        expect(preview == nil, "for good")
+        set(["showsLinks": true])
+
+        // The line around it
+        expect(area.layer?.borderWidth == 1, "there is a line around the page")
+        set(["showsOutline": false])
+        expect(area.layer?.borderWidth == 0, "which the setting takes away")
+        await picture(window, "98-no-line")
+        set(["showsOutline": true])
+        AppDelegate.shared!.useForChecks(session)
+        AppDelegate.shared!.openSettings(.appearance)
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(AppDelegate.shared!.panels.window("Settings")!, "99-appearance")
+        AppDelegate.shared!.panels.close("Settings")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
     /// The address of a page: at rest, after a click, and after another one into it.
     private func address() async {
         defer { try? FileManager.default.removeItem(at: folder); BrowserWindow.clipboard.releaseGlobally() }
@@ -1056,6 +1118,11 @@ final class Checks {
         expect(await js(tab, "return document.documentElement.dataset.seen") as? String == "yes", "in the first page, too")
         let answer = isFirst ? await ask(tab, "keep", "still here") : await ask(tab, "kept")
         expect(answer == "\"still here\"", isFirst ? "it saves something" : "it still has what it saved before the restart \(answer)")
+        await all.restart(all.known[0].id)
+        tab.reload()
+        await until("it runs again after being restarted") { await js(tab, "return document.documentElement.dataset.seen") as? String == "yes" && !tab.isLoading }
+        let still = await ask(tab, "kept")
+        expect(still == "\"still here\"", "with what it has saved \(still)")
         // Written a moment later.
         try? await Task.sleep(for: .seconds(1))
         print(failures == 0 ? "All fine" : "\(failures) wrong")
@@ -1144,12 +1211,42 @@ final class Checks {
         action?.closePopup()
         print("      ", names(window.extensionsMenu()).joined(separator: " | "))
         expect(dead(window.extensionsMenu()).isEmpty && names(window.extensionsMenu()).first == "Checker", "the puzzle piece lists it")
-        all.setInToolbar(id, false)
-        expect(!(window.button(for: id) is ExtensionButton), "its button can be hidden")
+        guard let row = window.extensionsMenu().items.first?.view as? ExtensionRow else { return expect(false, "its line has buttons") }
+        row.pin.performClick(nil)
+        expect(!(window.button(for: id) is ExtensionButton) && row.pin.toolTip == "Show in Toolbar", "its button can be hidden from there")
         choose("Checker", in: window.extensionsMenu())
         await until("then its popup hangs on the puzzle piece") { action?.popupPopover?.isShown == true }
         action?.closePopup()
-        all.setInToolbar(id, true)
+        row.pin.performClick(nil)
+        expect(window.button(for: id) is ExtensionButton && row.pin.toolTip == "Remove from Toolbar", "and shown again")
+        let shelf = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 280, height: 90), styleMask: [.titled], backing: .buffered, defer: false)
+        shelf.isReleasedWhenClosed = false
+        for (i, isLit) in [false, true].enumerated() {
+            let menu = window.extensionsMenu()
+            guard let one = menu.items.first?.view as? ExtensionRow else { continue }
+            // A menu moves its views.
+            menu.items[0].view = nil
+            (one.frame, one.isLit) = (NSRect(x: 0, y: 48 - 40 * CGFloat(i), width: 280, height: 30), isLit)
+            shelf.contentView!.addSubview(one)
+        }
+        shelf.orderBack(nil)
+        await picture(shelf, "25-rows")
+        shelf.close()
+        row.options.performClick(nil)
+        await until("its line leads to its options") { window.selected?.title == "Checker Options" }
+        window.close(window.selected!)
+        window.select(tab)
+
+        // Restarting
+        let own = window.menu(forExtension: id)
+        print("      ", names(own).joined(separator: " | "))
+        expect(dead(own).isEmpty && names(own).contains("Options…") && names(own).contains("Restart Extension"), "a right click on its button has a menu of its own")
+        let before = all.running[id], place = window.button(for: id)
+        choose("Restart Extension", in: own)
+        await until("it can be restarted") { all.restarting.isEmpty && all.running[id] != nil && all.running[id] !== before }
+        expect(window.button(for: id) === place && (place as? ExtensionButton)?.isEnabled == true, "and its button keeps its place")
+        tab.reload()
+        await until("then it runs in pages") { await js(tab, "return document.documentElement.dataset.seen") as? String == "yes" && !tab.isLoading }
 
         // Its own pages
         _ = await ask(tab, "options")
@@ -2167,7 +2264,7 @@ final class Checks {
         }
         let plain = addressMenu(nil).map(names) ?? []
         print("      ", plain.joined(separator: " | "))
-        expect(plain.contains("Paste") && plain.contains("Always Show Full Addresses") && !plain.contains { $0.contains("“") }, "its menu is the system's, and more")
+        expect(plain == ["Cut", "Copy", "Paste", "Delete", "-", "Select All", "-", "Always Show Full Addresses"], "its menu is short, without Siri and Google")
         let long = addressMenu("Common kestrels are\nbirds of prey that can stand still in the air") ?? NSMenu()
         expect(names(long).contains("Paste and Search for “Common kestrels are birds of prey that…”"), "words can be searched for \(names(long).filter { $0.hasPrefix("Paste") })")
         let address = site.appending(path: "slow").absoluteString
