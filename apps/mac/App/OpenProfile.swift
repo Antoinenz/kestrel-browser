@@ -13,6 +13,8 @@ final class OpenProfile {
     /// Nothing for private windows.
     let extensions: Extensions?
     let certificates: Certificates
+    /// Hosts whose tabs make no sound, until the app quits.
+    var mutedSites: Set<String> = []
     private let pageKey: PageKey
     /// A web view with a blank page loaded, so its process is already running.
     private var spare: WKWebView?

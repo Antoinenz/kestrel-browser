@@ -11,6 +11,11 @@ final class Tab: NSObject {
     /// A tab from the last time the app ran. What WebKit needs to bring it back is still on disk.
     private var isOnDisk = false
     var isPinned = false
+    /// By the user, whatever page is in it.
+    var isMuted = false
+    /// It plays something that can be heard, or could if it was not muted.
+    private(set) var isHeard = false
+    private var ear: Watch?
 
     /// How the page last looked, taken when the user left it.
     var picture: Picture?
@@ -89,6 +94,14 @@ final class Tab: NSObject {
                      view.observe(\.canGoBack) { [weak self] _, _ in self?.changed() },
                      view.observe(\.canGoForward) { [weak self] _, _ in self?.changed() },
                      view.observe(\.isLoading) { [weak self] _, _ in self?.changed() }]
+        ear = Watch(view, "_isPlayingAudio") { [weak self] in self?.listen() }
+        hush()
+    }
+    private func listen() {
+        let now = webView?.value(forKey: "_isPlayingAudio") as? Bool ?? false
+        guard now != isHeard else { return }
+        isHeard = now
+        owner?.soundChanged(self)
     }
     private nonisolated func changed() {
         MainActor.assumeIsolated {
@@ -249,7 +262,7 @@ final class Tab: NSObject {
     func drop() {
         watch?.cancel()
         deadline?.cancel()
-        observers = []
+        (observers, ear, isHeard) = ([], nil, false)
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.uiDelegate = nil
@@ -327,6 +340,8 @@ final class Tab: NSObject {
         (hasTyped, typedInFrame, isDocument) = (false, false, nextIsDocument)
         (dialogs, isMuzzled) = (0, false)
         servers = [:]
+        // It may be at another site now.
+        hush()
         if trouble != nil {
             trouble = nil
             owner?.tabTurned(self)

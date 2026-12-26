@@ -237,7 +237,10 @@ final class TabStrip: NSView {
             rested = nil
             drawLines()
         }
-        for item in items { item.closeButton.isPointed = item === now && isUnder(item.closeButton) }
+        for item in items {
+            item.closeButton.isPointed = item === now && isUnder(item.closeButton)
+            if let speaker = item.speaker { speaker.isPointed = item === now && isUnder(speaker) }
+        }
         plus.isPointed = now == nil && isUnder(plus)
     }
     override func mouseEntered(with event: NSEvent) { pointerMoved() }
@@ -389,6 +392,8 @@ final class TabItem: NSView {
     private let label = NSTextField(labelWithString: "")
     private let fade = CAGradientLayer()
     let closeButton = StripButton("xmark", String(localized: "Close Tab"), size: 9)
+    /// There while it plays sound or is muted. A click turns the sound off or on, except where there is only room for an icon.
+    private(set) var speaker: StripButton?
     /// After the tab, in the gap.
     private let line = CALayer()
     private(set) var isPinned = false
@@ -432,31 +437,54 @@ final class TabItem: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = isLeaving ? nil : super.hitTest(point)
+        return isOnlyIcon && hit != nil && hit === speaker ? self : hit
+    }
 
     /// What it shows, so that a change in one tab costs the others nothing.
-    private struct Shown: Equatable { let title: String, icon: ObjectIdentifier, isSelected: Bool, isPinned: Bool, isAsleep: Bool, loads: Bool }
+    private struct Shown: Equatable { let title: String, icon: ObjectIdentifier, isSelected: Bool, isPinned: Bool, isAsleep: Bool, loads: Bool, sound: Tab.Sound }
     private var shown: Shown?
     private static let new = Look.symbol("plus.square", ""), globe = Look.symbol("globe", "")
 
     func show(_ tab: Tab, icon image: NSImage?, selected: Bool) {
         let title = tab.title, image = image ?? (tab.url == nil ? Self.new : Self.globe)
-        let now = Shown(title: title, icon: ObjectIdentifier(image), isSelected: selected, isPinned: tab.isPinned, isAsleep: tab.isAsleep, loads: tab.showsLoading)
+        let now = Shown(title: title, icon: ObjectIdentifier(image), isSelected: selected, isPinned: tab.isPinned, isAsleep: tab.isAsleep, loads: tab.showsLoading, sound: tab.sound)
         guard now != shown else { return }
         shown = now
         (self.selected, isPinned) = (selected, now.isPinned)
         if label.stringValue != title { label.stringValue = title }
         icon.image = image
-        setAccessibilityLabel(now.isAsleep ? String(localized: "\(title), asleep") : title)
+        setAccessibilityLabel(now.isAsleep ? String(localized: "\(title), asleep") : now.sound == .playing ? String(localized: "\(title), playing sound") : now.sound == .muted ? String(localized: "\(title), muted") : title)
+        showSpeaker(now.sound)
         setAccessibilityValue(selected ? 1 : 0)
         if now.loads != (loadsSince != nil) { loadsSince = now.loads ? CACurrentMediaTime() : nil }
         dress()
         showRing()
     }
+    private func showSpeaker(_ sound: Tab.Sound) {
+        guard sound != .none else {
+            if speaker != nil { needsLayout = true }
+            speaker?.removeFromSuperview()
+            speaker = nil
+            return
+        }
+        let button = speaker ?? {
+            let new = StripButton("", "", size: 10)
+            (new.target, new.action) = (self, #selector(turnSound))
+            addSubview(new)
+            speaker = new
+            needsLayout = true
+            return new
+        }()
+        if sound == .muted { button.show("speaker.slash.fill", String(localized: "Unmute Tab")) } else { button.show("speaker.wave.2.fill", String(localized: "Mute Tab")) }
+    }
+    @objc private func turnSound() { if let tab { tab.owner?.toggleSound(tab) } }
     func dress() {
         let isAsleep = shown?.isAsleep == true, strength = strip.isDim ? 0.45 : 1
         icon.alphaValue = loadsSince != nil ? 0 : isAsleep ? 0.45 * strength : strength
         label.alphaValue = isAsleep ? 0.55 * strength : strength
+        speaker?.alphaValue = 0.9 * strength
         needsDisplay = true
     }
 
@@ -500,7 +528,7 @@ final class TabItem: NSView {
         layer?.glide("bounds.size.width", from: from as NSNumber, to: to as NSNumber)
         // What is inside starts at the right then.
         if isMirrored { layer?.glide("bounds.origin.x", from: -from as NSNumber, to: -to as NSNumber) }
-        for part in [closeButton.layer, line] { part?.glide("position.x", from: end * from as NSNumber, to: end * to as NSNumber) }
+        for part in [closeButton.layer, isOnlyIcon ? nil : speaker?.layer, line] { part?.glide("position.x", from: end * from as NSNumber, to: end * to as NSNumber) }
         fade.glide("bounds.size.width", from: max(from, title) as NSNumber, to: max(to, title) as NSNumber)
     }
     func leave(to edge: NSRect, _ done: @escaping () -> Void) {
@@ -513,7 +541,7 @@ final class TabItem: NSView {
         glide(from: old?.frame ?? frame, to: edge)
         CATransaction.commit()
     }
-    func stop() { for layer in [layer, closeButton.layer, line, fade] { layer?.removeAllAnimations() } }
+    func stop() { for layer in [layer, closeButton.layer, speaker?.layer, line, fade] { layer?.removeAllAnimations() } }
     private func still(_ change: () -> Void) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -553,7 +581,7 @@ final class TabItem: NSView {
         super.layout()
         lay(icon, isOnlyIcon ? (bounds.width - 16) / 2 : 7, (bounds.height - 16) / 2, 16, 16)
         let h = label.intrinsicContentSize.height
-        lay(label, 28, ((bounds.height - h) / 2).rounded(), bounds.width - 28 - 26, h)
+        lay(label, 28, ((bounds.height - h) / 2).rounded(), bounds.width - 28 - (speaker == nil ? 26 : 44), h)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         ring?.frame = icon.frame
@@ -564,6 +592,10 @@ final class TabItem: NSView {
         (fade.startPoint, fade.endPoint) = (CGPoint(x: isMirrored ? 1 : 0, y: 0.5), CGPoint(x: isMirrored ? 0 : 1, y: 0.5))
         CATransaction.commit()
         lay(closeButton, bounds.width - 23, (bounds.height - 18) / 2, 18, 18)
+        // It stays where it is when the close button comes, or a click would close the tab.
+        if let speaker {
+            if isOnlyIcon { lay(speaker, bounds.width - 14, bounds.height - 14, 14, 14) } else { lay(speaker, bounds.width - (bounds.width < 60 ? 20 : 42), (bounds.height - 18) / 2, 18, 18) }
+        }
     }
 
     override func mouseDown(with event: NSEvent) { if let tab { strip.press(tab, event) } }
