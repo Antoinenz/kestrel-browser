@@ -1,11 +1,15 @@
 import AppKit
 
-/// The tabs, in a row at the top or in a list at the side. Laid out by hand and never animated, so a new tab is there on
-/// the next frame.
+/// The tabs, in a row at the top or in a list at the side. Laid out by hand. Every tab is at its place at once, and when a few
+/// of them come, go or move, only the picture of it slides (Motion.swift).
 final class TabStrip: NSView {
     private unowned let browser: BrowserWindow
     private var items: [TabItem] = []
-    private var lines: [CALayer] = []
+    /// Of closed tabs, until they have shrunk away.
+    private var leaving: [TabItem] = []
+    /// How many tabs came or went since the last layout, or nothing if all of them stayed where they were.
+    private var changes: Int?
+    private var laid: (size: NSSize, isAtSide: Bool)?
     private let plus = PlusButton()
     /// At the side, the tabs that are not pinned. They scroll when there are many.
     private let list = ListView()
@@ -37,6 +41,7 @@ final class TabStrip: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.tabGroup)
         setAccessibilityLabel(String(localized: "Tabs"))
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -46,37 +51,86 @@ final class TabStrip: NSView {
     }
 
     func reload() {
-        while items.count < browser.tabs.count { let i = TabItem(strip: self); items.append(i); addSubview(i) }
-        while items.count > browser.tabs.count { items.removeLast().removeFromSuperview() }
-        for (item, tab) in zip(items, browser.tabs) {
+        let tabs = browser.tabs
+        if items.count != tabs.count || !zip(items, tabs).allSatisfy({ $0.id == $1.id && $0.isPinned == $1.isPinned }) {
+            var old = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+            items = tabs.map { old.removeValue(forKey: $0.id) ?? TabItem(strip: self, tab: $0) }
+            let new = items.filter { $0.superview == nil }
+            new.forEach(addSubview)
+            old.values.forEach { $0.isLeaving = true }
+            leaving += old.values
+            changes = (changes ?? 0) + new.count + old.count
+        }
+        for (item, tab) in zip(items, tabs) {
             item.show(tab, icon: browser.profile.icons.icon(for: tab.url), selected: tab === browser.selected)
         }
         if shown !== browser.selected { (shown, shouldReveal) = (browser.selected, true) }
         needsLayout = true
+        // A window that is not there may not be laid out for a long time.
+        if window?.isVisible != true { sweep(to: 0) }
     }
+    private func sweep(to most: Int) { while leaving.count > most { leaving.removeFirst().removeFromSuperview() } }
 
     /// A thin line between two plain tabs. None next to a filled one, and none at the side.
-    func drawLines() {
-        while lines.count < items.count { let l = CALayer(); lines.append(l); layer?.addSublayer(l) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            for (i, line) in lines.enumerated() {
-                line.isHidden = isAtSide || i >= items.count || drag != nil || items[i].isFilled || (i + 1 < items.count && items[i + 1].isFilled)
-                line.backgroundColor = Look.hairline.cgColor
-                if !line.isHidden { line.frame = CGRect(x: isMirrored ? items[i].frame.minX - 2 : items[i].frame.maxX + 1, y: 6, width: 1, height: 16) }
-            }
+    private func drawLines() {
+        for (i, item) in items.enumerated() {
+            item.hasLine = !isAtSide && drag == nil && !item.isFilled && !(i + 1 < items.count && items[i + 1].isFilled)
         }
-        CATransaction.commit()
     }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); drawLines() }
 
     override func layout() {
         super.layout()
+        let isSame = laid.map { $0 == (bounds.size, isAtSide) } ?? false, scrolled = offset
+        // More at a time would be a blur, and a window that changes its size moves everything by itself.
+        var moves = isSame && window?.isVisible == true && Motion.amount != .none && changes.map { $0 <= 3 } ?? false
+        let before = moves ? items.map { (place(of: $0), seen($0)) } : [], sign = moves ? seen(plus) : .zero
+        if !isSame { items.forEach { $0.stop() }; plus.layer?.removeAllAnimations() }
+        if changes != nil || !isSame, !moves { sweep(to: 0) }
+        (laid, changes) = ((bounds.size, isAtSide), nil)
+
         list.isHidden = !isAtSide
         plus.isRow = isAtSide
         if isAtSide { layList() } else { layRow() }
+
+        // A long way to scroll is a jump, too.
+        if abs(offset - scrolled) > Self.step * 3 { moves = false; sweep(to: 0) }
+        if moves {
+            let isWhole = Motion.amount == .all
+            for (item, old) in zip(items, before) {
+                if item.isNew {
+                    item.layer?.fade(from: 0)
+                    if isWhole { item.glide(from: edge(of: item)) }
+                } else if isWhole, item.tab !== drag?.tab, place(of: item) != old.0, bounds.intersects(old.1) || bounds.intersects(place(of: item)) {
+                    item.glide(from: convert(old.1, to: item.superview))
+                }
+            }
+            if isWhole { plus.slide(from: convert(sign, to: plus.superview)) }
+            // However fast tabs are closed, no more than three are on their way out.
+            sweep(to: isWhole ? 3 : 0)
+            for item in leaving where item.alphaValue > 0 {
+                item.leave(to: edge(of: item)) { [weak self, weak item] in
+                    item?.removeFromSuperview()
+                    self?.leaving.removeAll { $0 === item }
+                }
+            }
+        }
+        for item in items {
+            item.isNew = false
+            item.isInView = item.superview === self || list.bounds.intersects(item.frame)
+        }
+        findPointer()
         drawLines()
+    }
+    private func place(of view: NSView) -> NSRect { convert(view.frame, from: view.superview) }
+    /// Where it is on screen now, which is not its place while it slides.
+    private func seen(_ view: NSView) -> NSRect { convert(view.layer?.presentation()?.frame ?? view.frame, from: view.superview) }
+    /// Where a tab grows from and shrinks to: the side it starts at, or behind the row above it.
+    private func edge(of item: TabItem) -> NSRect {
+        var edge = item.frame
+        if isAtSide { edge.origin.y -= Self.step / 2; return edge }
+        edge.size.width = min(edge.width, Look.row)
+        if isMirrored { edge.origin.x = item.frame.maxX - edge.width }
+        return edge
     }
 
     private func layRow() {
@@ -134,8 +188,8 @@ final class TabStrip: NSView {
     }
     private func put(_ item: TabItem, in home: NSView, _ slot: NSRect) {
         if item.superview !== home { home.addSubview(item) }
-        // The one that is dragged lies over the others.
-        item.layer?.zPosition = drag?.tab === item.tab ? 1 : 0
+        // The one in use, which is also the one that is dragged, lies over the others.
+        item.layer?.zPosition = item.tab === browser.selected ? 1 : 0
         home.lay(item, slot.minX, slot.minY, slot.width, slot.height)
     }
 
@@ -153,12 +207,69 @@ final class TabStrip: NSView {
         browser.close(tab)
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
+    /// The one tab under the pointer. Worked out here for all of them, because tabs also move below a pointer that stands
+    /// still, and then none of them is told that it left.
+    private weak var hovered: TabItem?
+    /// Where the pointer is in the window, or nothing if the window is not the one in use. The checks bring their own.
+    lazy var pointer: () -> NSPoint? = { [weak self] in
+        guard let window = self?.window, window.isKeyWindow else { return nil }
+        return window.mouseLocationOutsideOfEventStream
     }
-    override func mouseExited(with event: NSEvent) { frozenWidth = nil; needsLayout = true }
+    private weak var rested: TabItem?
+    private var dwell: Timer?
+
+    private func findPointer() {
+        let at = pointer().map { convert($0, from: nil) }.flatMap { bounds.contains($0) ? $0 : nil }
+        func isUnder(_ view: NSView) -> Bool {
+            guard let home = view.superview, !view.isHidden, let at = at.map({ convert($0, to: home) }) else { return false }
+            return view.frame.contains(at) && home.bounds.contains(at)
+        }
+        let now = items.first(where: isUnder)
+        if now !== hovered {
+            hovered?.isHovered = false
+            now?.isHovered = true
+            hovered = now
+            dwell?.invalidate()
+            rested = nil
+            drawLines()
+        }
+        for item in items { item.closeButton.isPointed = item === now && isUnder(item.closeButton) }
+        plus.isPointed = now == nil && isUnder(plus)
+    }
+    override func mouseEntered(with event: NSEvent) { pointerMoved() }
+    override func mouseMoved(with event: NSEvent) { pointerMoved() }
+    func pointerMoved() {
+        findPointer()
+        guard let hovered, hovered !== rested else { return }
+        rested = hovered
+        // Resting on a sleeping tab wakes it, so it is often ready before the click. A tab that only came to lie under the
+        // pointer does not count.
+        dwell = .scheduledTimer(withTimeInterval: 0.1, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, let tab = self.rested?.tab { self.browser.prepare(tab) } }
+        }
+    }
+    override func mouseExited(with event: NSEvent) {
+        findPointer()
+        guard frozenWidth != nil else { return }
+        (frozenWidth, changes) = (nil, changes ?? 0)
+        needsLayout = true
+    }
+
+    /// Grey while another window is in front, like everything in the title bar of a Mac app.
+    var isDim = false { didSet { if isDim != oldValue { items.forEach { $0.dress() } } } }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        // When the window closes, this view goes with it.
+        guard let window else { return }
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowTurned), name: name, object: window)
+        }
+        windowTurned()
+    }
+    @objc private func windowTurned() {
+        isDim = window?.isMainWindow != true
+        findPointer()
+    }
 
     /// The tab that follows the pointer, and where it is.
     private var drag: (tab: Tab, at: NSPoint)?
@@ -190,11 +301,10 @@ final class TabStrip: NSView {
         needsLayout = true
     }
     func release() {
+        if drag != nil { changes = changes ?? 0 }
         (held, drag) = (nil, nil)
         needsLayout = true
     }
-
-    func rested(on tab: Tab) { browser.prepare(tab) }
 }
 
 /// Shows only what is inside it.
@@ -208,8 +318,24 @@ private final class ListView: NSView {
     override var isFlipped: Bool { true }
 }
 
+/// The strip knows where the pointer is, for the same reason as with the tabs.
+class StripButton: IconButton {
+    var isPointed = false { didSet { if isPointed != oldValue { needsDisplay = true } } }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        if isPointed {
+            NSColor.labelColor.withAlphaComponent(0.09).setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: layer?.cornerRadius ?? 0, yRadius: layer?.cornerRadius ?? 0).fill()
+        }
+        super.draw(dirtyRect)
+    }
+}
+
 /// A plus after the last tab. At the side it is a row like the tabs, with its name.
-private final class PlusButton: IconButton {
+private final class PlusButton: StripButton {
     private let sign = NSImageView(), label = NSTextField(labelWithString: String(localized: "New Tab"))
     var isRow = false {
         didSet {
@@ -230,6 +356,10 @@ private final class PlusButton: IconButton {
         }
     }
     required init?(coder: NSCoder) { fatalError() }
+    func slide(from old: NSRect) {
+        guard old.origin != frame.origin else { return }
+        layer?.glide("position", from: NSValue(point: NSPoint(x: old.minX - frame.minX, y: old.minY - frame.minY)), to: NSValue(point: .zero))
+    }
     override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
     override func layout() {
         super.layout()
@@ -241,25 +371,42 @@ private final class PlusButton: IconButton {
     }
 }
 
+/// One tab in the strip, from when it opens until it is closed.
 final class TabItem: NSView {
     private unowned let strip: TabStrip
     private(set) weak var tab: Tab?
+    let id: UInt64
     private let icon = NSImageView()
     private let label = NSTextField(labelWithString: "")
     private let fade = CAGradientLayer()
-    private let closeButton = IconButton("xmark", String(localized: "Close Tab"), size: 9)
+    let closeButton = StripButton("xmark", String(localized: "Close Tab"), size: 9)
+    /// After the tab, in the gap.
+    private let line = CALayer()
+    private(set) var isPinned = false
     private var selected = false
-    private var hovered = false
-    private var dwell: Timer?
+    var isHovered = false { didSet { if isHovered != oldValue { needsDisplay = true } } }
+    /// Not laid out yet.
+    var isNew = true
+    /// Its tab is closed. Only a picture now.
+    var isLeaving = false { didSet { setAccessibilityElement(!isLeaving); hasLine = false } }
     /// Pinned, or in a list that is too narrow for more.
     var isOnlyIcon = false { didSet { if isOnlyIcon != oldValue { needsDisplay = true; needsLayout = true } } }
-    var isFilled: Bool { selected || hovered }
+    var isFilled: Bool { selected || isHovered }
+    var hasLine = false { didSet { if hasLine != oldValue { still { line.isHidden = !hasLine } } } }
 
-    init(strip: TabStrip) {
-        self.strip = strip
+    /// Turns in place of the icon while the page loads. Not there at any other time, nor while nobody can see it.
+    private var ring: CAShapeLayer?
+    private var loadsSince: Double?
+    var isInView = false { didSet { if isInView != oldValue { showRing() } } }
+
+    init(strip: TabStrip, tab: Tab) {
+        (self.strip, self.tab, id) = (strip, tab, tab.id)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = Look.corner
+        // The line lies outside.
+        clipsToBounds = false
+        icon.wantsLayer = true
         label.lineBreakMode = .byClipping
         label.font = .systemFont(ofSize: 12)
         label.wantsLayer = true
@@ -269,26 +416,103 @@ final class TabItem: NSView {
         closeButton.target = self
         closeButton.action = #selector(closeTab)
         for view in [icon, label, closeButton] { addSubview(view) }
+        line.isHidden = true
+        layer?.addSublayer(line)
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
     }
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { isLeaving ? nil : super.hitTest(point) }
+
+    /// What it shows, so that a change in one tab costs the others nothing.
+    private struct Shown: Equatable { let title: String, icon: ObjectIdentifier, isSelected: Bool, isPinned: Bool, isAsleep: Bool, loads: Bool }
+    private var shown: Shown?
+    private static let new = Look.symbol("plus.square", ""), globe = Look.symbol("globe", "")
 
     func show(_ tab: Tab, icon image: NSImage?, selected: Bool) {
-        if self.tab !== tab { dwell?.invalidate() }
-        self.tab = tab
-        self.selected = selected
-        let title = tab.title
+        let title = tab.title, image = image ?? (tab.url == nil ? Self.new : Self.globe)
+        let now = Shown(title: title, icon: ObjectIdentifier(image), isSelected: selected, isPinned: tab.isPinned, isAsleep: tab.isAsleep, loads: tab.showsLoading)
+        guard now != shown else { return }
+        shown = now
+        (self.selected, isPinned) = (selected, now.isPinned)
         if label.stringValue != title { label.stringValue = title }
-        icon.image = image ?? Look.symbol(tab.url == nil ? "plus.square" : "globe", "")
-        icon.alphaValue = tab.isAsleep ? 0.45 : 1
-        label.alphaValue = tab.isAsleep ? 0.55 : 1
+        icon.image = image
         toolTip = title
-        setAccessibilityLabel(tab.isAsleep ? String(localized: "\(title), asleep") : title)
+        setAccessibilityLabel(now.isAsleep ? String(localized: "\(title), asleep") : title)
         setAccessibilityValue(selected ? 1 : 0)
+        if now.loads != (loadsSince != nil) { loadsSince = now.loads ? CACurrentMediaTime() : nil }
+        dress()
+        showRing()
+    }
+    func dress() {
+        let isAsleep = shown?.isAsleep == true, strength = strip.isDim ? 0.45 : 1
+        icon.alphaValue = loadsSince != nil ? 0 : isAsleep ? 0.45 * strength : strength
+        label.alphaValue = isAsleep ? 0.55 * strength : strength
         needsDisplay = true
     }
+
+    /// Core Animation holds the ring back for a moment, so that a quick page leaves the icon alone.
+    private func showRing() {
+        guard (loadsSince != nil && isInView) != (ring != nil) else { return }
+        let seen = icon.layer?.presentation()?.opacity ?? 1
+        guard let loadsSince, isInView else {
+            ring?.removeFromSuperlayer()
+            ring = nil
+            if loadsSince == nil, Motion.amount != .none { icon.layer?.fade(from: seen) }
+            return
+        }
+        let ring = CAShapeLayer(), start = loadsSince + Motion.patience
+        ring.path = CGPath(ellipseIn: CGRect(x: 2, y: 2, width: 12, height: 12), transform: nil)
+        (ring.fillColor, ring.lineWidth, ring.lineCap, ring.strokeEnd) = (nil, 2, .round, 0.7)
+        self.ring = ring
+        layer?.addSublayer(ring)
+        ring.fade(from: 0, start: start)
+        icon.layer?.fade(from: seen, start: start)
+        if Motion.amount == .all {
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            (turn.byValue, turn.duration, turn.repeatCount) = (2 * Double.pi, 0.9, .infinity)
+            // Many that load together turn together.
+            turn.beginTime = ring.convertTime(start, from: nil)
+            ring.add(turn, forKey: "turn")
+        }
+        needsDisplay = true
+        needsLayout = true
+    }
+
+    /// Slides here from where it was. The text is not stretched: only the box and the end of the title follow the width, and
+    /// what is at the end of the tab stays there.
+    func glide(from old: NSRect, to new: NSRect? = nil) {
+        let a = old, b = new ?? frame, end: CGFloat = isMirrored ? -1 : 1
+        func move(_ to: NSRect) -> NSValue { NSValue(point: NSPoint(x: to.minX - frame.minX, y: to.minY - frame.minY)) }
+        layer?.glide("position", from: move(a), to: move(b))
+        guard abs(a.width - b.width) > 0.1 else { return }
+        // Not as one rectangle, because Core Animation turns a negative width around.
+        let (from, to, title) = (a.width - frame.width, b.width - frame.width, -label.frame.width)
+        layer?.glide("bounds.size.width", from: from as NSNumber, to: to as NSNumber)
+        // What is inside starts at the right then.
+        if isMirrored { layer?.glide("bounds.origin.x", from: -from as NSNumber, to: -to as NSNumber) }
+        for part in [closeButton.layer, line] { part?.glide("position.x", from: end * from as NSNumber, to: end * to as NSNumber) }
+        fade.glide("bounds.size.width", from: max(from, title) as NSNumber, to: max(to, title) as NSNumber)
+    }
+    func leave(to edge: NSRect, _ done: @escaping () -> Void) {
+        let old = layer?.presentation()
+        CATransaction.begin()
+        CATransaction.setCompletionBlock(done)
+        layer?.zPosition = -1
+        alphaValue = 0
+        layer?.fade(from: old?.opacity ?? 1)
+        glide(from: old?.frame ?? frame, to: edge)
+        CATransaction.commit()
+    }
+    func stop() { for layer in [layer, closeButton.layer, line, fade] { layer?.removeAllAnimations() } }
+    private func still(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+
     override func accessibilityPerformPress() -> Bool {
         guard let tab else { return false }
         tab.owner?.select(tab)
@@ -297,13 +521,24 @@ final class TabItem: NSView {
 
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        layer?.backgroundColor = (selected ? Look.fill : hovered ? Look.hover : .clear).cgColor
+        let fill = selected && !strip.isDim ? Look.fill.cgColor : isFilled ? Look.hover.cgColor : nil
+        // It appears at once and goes softly.
+        if let last = layer?.backgroundColor, fill == nil, Motion.amount != .none {
+            let fade = CABasicAnimation(keyPath: "backgroundColor")
+            (fade.fromValue, fade.toValue, fade.duration) = (last, last.copy(alpha: 0), 0.15)
+            layer?.add(fade, forKey: "backgroundColor")
+        } else if fill != nil { layer?.removeAnimation(forKey: "backgroundColor") }
+        layer?.backgroundColor = fill
         label.textColor = .labelColor
         label.isHidden = isOnlyIcon
         closeButton.isHidden = !isFilled || isOnlyIcon || bounds.width < 60
         // Without a line around it, a pinned tab at the side would look like a row that lost its name.
         layer?.borderWidth = tab?.isPinned == true && strip.isAtSide && !selected ? 1 : 0
         layer?.borderColor = Look.hairline.cgColor
+        still {
+            line.backgroundColor = Look.hairline.cgColor
+            ring?.strokeColor = (strip.isDim ? NSColor.tertiaryLabelColor : .controlAccentColor).cgColor
+        }
     }
 
     override func layout() {
@@ -313,6 +548,9 @@ final class TabItem: NSView {
         lay(label, 28, ((bounds.height - h) / 2).rounded(), bounds.width - 28 - 26, h)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        ring?.frame = icon.frame
+        line.frame = CGRect(x: isMirrored ? -2 : bounds.width + 1, y: 6, width: 1, height: 16)
+        fade.anchorPoint = CGPoint(x: isMirrored ? 1 : 0, y: 0.5)
         fade.frame = label.bounds
         fade.locations = [0, NSNumber(value: max(0, 1 - 18 / max(1, label.bounds.width))), 1]
         (fade.startPoint, fade.endPoint) = (CGPoint(x: isMirrored ? 1 : 0, y: 0.5), CGPoint(x: isMirrored ? 0 : 1, y: 0.5))
@@ -320,26 +558,6 @@ final class TabItem: NSView {
         lay(closeButton, bounds.width - 23, (bounds.height - 18) / 2, 18, 18)
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInKeyWindow], owner: self))
-    }
-    override func mouseEntered(with event: NSEvent) {
-        hovered = true
-        needsDisplay = true
-        strip.drawLines()
-        // Resting on a sleeping tab wakes it, so it is often ready before the click.
-        dwell = .scheduledTimer(withTimeInterval: 0.1, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { if let self, let tab = self.tab { self.strip.rested(on: tab) } }
-        }
-    }
-    override func mouseExited(with event: NSEvent) {
-        hovered = false
-        needsDisplay = true
-        strip.drawLines()
-        dwell?.invalidate()
-    }
     override func mouseDown(with event: NSEvent) { if let tab { strip.press(tab, event) } }
     override func mouseDragged(with event: NSEvent) { strip.pull(event) }
     override func mouseUp(with event: NSEvent) { strip.release() }
