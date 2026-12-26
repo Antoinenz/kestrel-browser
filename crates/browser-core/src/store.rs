@@ -448,6 +448,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_from_any_older_version_keeps_its_data() {
+        for version in 1..STEPS.len() {
+            let db = Connection::open_in_memory().unwrap();
+            db.execute_batch(&STEPS[..version].concat()).unwrap();
+            db.pragma_update(None, "user_version", version as u32).unwrap();
+            db.execute_batch("INSERT INTO profile (name, data) VALUES ('Personal', 'x'); INSERT INTO page VALUES (1, 'a', 'A', 1, 1);").unwrap();
+            let store = Store::prepare(db).unwrap();
+            let personal = Profile { id: 1, name: "Personal".into(), data: "x".into(), color: String::new() };
+            assert_eq!(store.profiles().unwrap(), [personal], "from version {version}");
+            assert_eq!(store.pages(1).unwrap().len(), 1);
+            assert_eq!(store.bookmarks(1).unwrap(), []);
+        }
+    }
+
+    #[test]
     fn a_file_is_kept_and_a_newer_one_refused() {
         let folder = std::env::temp_dir().join(format!("browser-store-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
