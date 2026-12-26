@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var session: Session!
@@ -190,6 +191,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Task { if let new = await session.askForNewProfile(in: session.front?.window) { session.show(new) } }
     }
     var profileItems: [NSMenuItem] { session?.profileItems(for: session.front) ?? [] }
+    @objc func showImport(_ sender: Any?) { openImport(from: OtherBrowser.all(in: .libraryDirectory)) }
+    func openImport(from browsers: [OtherBrowser]) {
+        panels.show("Import") {
+            let host = NSHostingController(rootView: ImportView(session: session, browsers: browsers))
+            host.sizingOptions = .preferredContentSize
+            let window = NSWindow(contentViewController: host)
+            window.styleMask = [.titled, .closable]
+            window.title = String(localized: "Import from Another Browser")
+            return window
+        }
+    }
     @objc func showHistory(_ sender: Any?) { showLibrary(.history, String(localized: "History")) }
     @objc func showBookmarks(_ sender: Any?) { showLibrary(.bookmarks, String(localized: "Bookmarks")) }
     private func showLibrary(_ kind: LibraryView.Kind, _ title: String) {

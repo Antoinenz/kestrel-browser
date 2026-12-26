@@ -30,6 +30,8 @@ enum MainMenu {
             .separator(),
             Command.save.item, Command.copyLink.item, Command.downloads.item,
             .separator(),
+            Command.importData.item,
+            .separator(),
             Command.print.item,
         ])
         let edit = menu(String(localized: "Edit"), [

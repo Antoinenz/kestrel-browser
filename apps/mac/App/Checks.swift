@@ -4,6 +4,7 @@ import BrowserCore
 import CryptoKit
 import Network
 import ScreenCaptureKit
+import SwiftUI
 import WebKit
 
 /// Drives the real app against pages from its own small server. `Kestrel --check` runs everything; the window stays
@@ -24,6 +25,7 @@ final class Checks {
             case "--check-extensions": await checks.extensions()
             case "--check-installed": await checks.installedExtensions()
             case "--check-profiles": await checks.profiles()
+            case "--check-import": await checks.importing()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -538,6 +540,75 @@ final class Checks {
         await until("a sleeping page loads") { page?.url != nil && page?.isLoading == false }
         tab.cancelWake()
         await until("closed before it was shown, it is let go") { page == nil }
+    }
+
+    // MARK: Importing
+
+    /// From a made-up library, never from the browsers on this Mac.
+    private func importing() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let library = folder.appending(path: "Library"), chrome = library.appending(path: "Application Support/Google/Chrome"), safari = library.appending(path: "Safari")
+        func write(_ text: String, _ file: URL) {
+            try! FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try! Data(text.utf8).write(to: file)
+        }
+        func database(_ file: URL, _ sql: String) {
+            let process = try! Process.run(URL(filePath: "/usr/bin/sqlite3"), arguments: [file.path, sql])
+            process.waitUntilExit()
+        }
+        write(#"{"profile":{"info_cache":{"Default":{"name":"Me"},"Profile 1":{"name":"Work"}}}}"#, chrome.appending(path: "Local State"))
+        write(#"{"roots":{"bookmark_bar":{"children":[{"name":"Kites","url":"https://a.nz/kites","date_added":"13400000001000000"},{"name":"Script","url":"javascript:1"}]}}}"#, chrome.appending(path: "Default/Bookmarks"))
+        write("{}", chrome.appending(path: "Profile 1/Bookmarks"))
+        database(chrome.appending(path: "Default/History"), """
+        CREATE TABLE urls (url, title, visit_count, last_visit_time, hidden);
+        INSERT INTO urls VALUES ('https://a.nz/hawks', 'Hawks', 3, 13400000001000000, 0), ('https://a.nz/owls', 'Owls', 1, 13400000001000000, 0), ('chrome://settings', '', 1, 1, 0);
+        """)
+        write("", safari.appending(path: "x"))
+        database(safari.appending(path: "History.db"), """
+        CREATE TABLE history_items (id INTEGER PRIMARY KEY, url, visit_count); CREATE TABLE history_visits (history_item, visit_time, title);
+        INSERT INTO history_items VALUES (1, 'https://a.nz/terns', 2); INSERT INTO history_visits VALUES (1, 700000000.5, 'Terns');
+        """)
+        let leaf = { (url: String, title: String) -> [String: Any] in ["URLString": url, "URIDictionary": ["title": title]] }
+        let marks: [String: Any] = ["Children": [["Title": "BookmarksBar", "Children": [leaf("https://b.nz/1", "One"), leaf("https://b.nz/2", "Two")]],
+                                                 ["Title": "com.apple.ReadingList", "Children": [leaf("https://b.nz/3", "Later")]]]]
+        try! PropertyListSerialization.data(fromPropertyList: marks, format: .binary, options: 0).write(to: safari.appending(path: "Bookmarks.plist"))
+
+        let window = session.newWindow(), core = window.profile.core, all = OtherBrowser.all(in: library)
+        expect(all.map(\.name) == ["Google Chrome – Me", "Google Chrome – Work", "Safari"], "the browsers and their profiles are found \(all.map(\.name))")
+        var new = try? await all[0].bring(into: core, bookmarks: true, pages: true)
+        expect(new == Imported(bookmarks: 1, pages: 2), "Chrome's bookmarks and history arrive")
+        expect(core.suggest(text: "hawk", limit: 3).first?.url == "https://a.nz/hawks" && core.isBookmarked(url: "https://a.nz/kites"), "and are suggested")
+        new = try? await all[0].bring(into: core, bookmarks: true, pages: true)
+        expect(new == Imported(bookmarks: 0, pages: 0), "a second time adds nothing")
+        new = try? await all[2].bring(into: core, bookmarks: true, pages: true)
+        expect(new == Imported(bookmarks: 2, pages: 1), "Safari's arrive, without the reading list")
+        expect(core.bookmarks().suffix(2).map(\.title) == ["One", "Two"], "in their order")
+        try! FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: safari.appending(path: "Bookmarks.plist").path)
+        do { _ = try await all[2].bring(into: core, bookmarks: true, pages: true); expect(false, "a protected file is told apart") } catch ImportError.NotAllowed { expect(true, "a protected file is told apart") } catch { expect(false, "a protected file is told apart \(error)") }
+
+        let app = AppDelegate.shared!
+        app.useForChecks(session)
+        _ = try! session.profiles.add("Work")
+        app.openImport(from: [all[2]])
+        let panel = app.panels.window("Import")!
+        await picture(panel, "50-import")
+        // Return presses the button. Safari may not be read any more.
+        func press() {
+            let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: panel.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+            _ = panel.performKeyEquivalent(with: key)
+        }
+        press()
+        try? await Task.sleep(for: .milliseconds(500))
+        await picture(panel, "51-not-allowed")
+        try! FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: safari.appending(path: "Bookmarks.plist").path)
+        core.forgetBookmark(url: "https://b.nz/1")
+        press()
+        await until("the window imports, too") { core.isBookmarked(url: "https://b.nz/1") }
+        await picture(panel, "52-done")
+        app.panels.close("Import")
+        app.openSettings(.general)
+        await picture(app.panels.window("Settings")!, "53-general")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
     // MARK: Extensions

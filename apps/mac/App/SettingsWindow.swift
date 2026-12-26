@@ -70,7 +70,7 @@ private struct Note: View {
     var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).frame(maxWidth: 330, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
 }
 /// A name on the left, and on the right what can be chosen.
-private struct Choices<Content: View>: View {
+struct Choices<Content: View>: View {
     let name: LocalizedStringKey
     @ViewBuilder let content: Content
     init(_ name: LocalizedStringKey, @ViewBuilder _ content: () -> Content) { (self.name, self.content) = (name, content()) }
@@ -84,7 +84,7 @@ private struct Choices<Content: View>: View {
         }
     }
 }
-private struct Page<Content: View>: View {
+struct Page<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View { Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 16) { content }.toggleStyle(.checkbox) }
 }
@@ -99,6 +99,7 @@ private struct GeneralPage: View {
             Choices("Default browser:") {
                 if isDefault { Text("Links from other apps open here") } else { Button("Make Default…") { AppDelegate.shared?.makeDefault(nil) } }
             }
+            Choices("Other browsers:") { Button("Import Bookmarks and History…") { AppDelegate.shared?.showImport(nil) } }
             Divider()
             Choices("When it opens:") { Toggle("Bring back the windows and tabs from last time", isOn: $restoresTabs) }
             Divider()

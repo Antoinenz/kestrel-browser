@@ -50,6 +50,7 @@ extension Command {
     // The browser
     static var history: Self { .init(title: String(localized: "Show All History"), symbol: "clock", action: #selector(AppDelegate.showHistory), key: "y") }
     static var bookmarks: Self { .init(title: String(localized: "Show All Bookmarks"), symbol: "star.square.on.square", action: #selector(AppDelegate.showBookmarks), key: "b", flags: [.command, .option]) }
+    static var importData: Self { .init(title: String(localized: "Import from Another Browser…"), symbol: "square.and.arrow.down.on.square", action: #selector(AppDelegate.showImport)) }
     static var downloads: Self { .init(title: String(localized: "Open Downloads Folder"), symbol: "folder", action: #selector(AppDelegate.openDownloads), key: "l", flags: [.command, .option]) }
     static var extensions: Self { .init(title: String(localized: "Extensions…"), symbol: "puzzlepiece.extension", action: #selector(AppDelegate.showExtensions)) }
     static var newProfile: Self { .init(title: String(localized: "New Profile…"), symbol: "person.badge.plus", action: #selector(AppDelegate.newProfile)) }
