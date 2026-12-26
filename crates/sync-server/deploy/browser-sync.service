@@ -1,0 +1,30 @@
+[Unit]
+Description=Sync and problem reports for the browser (sealed, this machine cannot read them)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=browser-sync
+# SYNC_SECRET and the rest, see docs/15-sync.md. Only for root.
+EnvironmentFile=/etc/browser-sync.env
+Environment=SYNC_DB=/var/lib/browser-sync/sync.db
+ExecStart=/usr/local/bin/sync-server
+StateDirectory=browser-sync
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+MemoryMax=512M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
