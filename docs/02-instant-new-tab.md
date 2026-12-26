@@ -18,6 +18,16 @@ This is a UI choice, not an engine limit. Since we own the UI, we can remove it.
    - If used, the spare must use the correct profile's `WKWebsiteDataStore`; keep one per active profile or create lazily on profile switch (verify cost), and release it before removing a data store (doc 04).
 5. **Keep the shortcut configurable.** Chrome on macOS uses `Cmd+T`; the original request mentioned `Ctrl+T`. The default is `Cmd+T` (owner decision); the binding is a setting and `Ctrl+T` can be added as an alternative. Wire through the main menu key equivalents so system behaviour (menu flash, accessibility) is correct.
 
+## The new tab page
+
+`HomePage.swift`: the eight sites visited most, the first eight bookmarks and the last five closed tabs. It must never cost the key press anything:
+
+- One view per window, shared by all its empty tabs. Its buttons are made once and only get other names.
+- It comes up as it was. After the focus is set, a background task compares the version of the history with the one it knows, and only looks for the top sites if that has changed. No timers. The database is only waited for once, when the history is read at the start.
+- The top sites come from the history in memory (`History::top_sites`): 2 to 5 ms for 30,000 pages, depending on what else the Mac does. Search results do not count. A site that was removed stays away until its last page is deleted from the history.
+
+`--check-home` measures it. On the development Mac, in a Debug build, a new tab is ready for typing after 2 to 6 ms, with the page or without; the difference is smaller than that between two runs. 300 new tabs in a row take 0.8 to 1.7 s and make no further page, web view or web process.
+
 ## Acceptance criteria
 
 - Press shortcut, then type immediately: **no dropped characters**, including when pressing keys within the first frame.

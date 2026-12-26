@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New tabs show the sites you visit often, your first bookmarks and the tabs you closed last. Right-click a site to remove it, or turn this off under Settings > Appearance
+- Opening a tab is much faster when there are hundreds
+
 ## 0.3.0
 
 - Profiles, each with its own windows, logins, history, bookmarks and extensions. Click the profile button, or go to Settings > Profiles

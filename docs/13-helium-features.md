@@ -18,7 +18,7 @@
 | Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes ([measured](#measured-from-the-pictures)) | 1 |
 | Centred address bar, short address (site name only), load progress bar, each optional | Same | 2 |
 | Choose which buttons the toolbar shows | Done: star, extensions, profile, and each extension by itself | 2 |
-| Empty new tab page | Already so: native and empty ([02](02-instant-new-tab.md)) | 1 |
+| Empty new tab page | Differs, done 2026-12-26: frequently visited sites, bookmarks and closed tabs, native ([02](02-instant-new-tab.md#the-new-tab-page)). Settings > Appearance makes it empty again | 1 |
 | Colour themes | Follow the system first | 3 |
 
 ## Tabs
