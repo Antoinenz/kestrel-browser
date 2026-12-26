@@ -1,6 +1,6 @@
 # 15 - Sync
 
-Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Two crates, `crates/sync-core` (keys, encryption, merging, messages) and `crates/sync-server` (the service). Both are built and tested on one computer. Nothing is deployed, the browser does not use them yet, and nobody from outside has looked at the design.
+Bookmarks and history on all of a person's devices, through a server that cannot read them. Written 2026-12-26. Two crates, `crates/sync-core` (keys, encryption, merging, messages) and `crates/sync-server` (the service). Both are built and tested. The server runs since 2026-12-26 and takes [reports about problems](#feedback); nobody can sign up yet, because the browser has no windows for sync. Nobody from outside has looked at the design.
 
 ## The promise, and where it ends
 
@@ -149,16 +149,27 @@ When something does not fit, the device stops syncing and says so. It never dele
 
 ## Feedback
 
-A window in the browser: a text, an optional email address for an answer, and the details that help (app version, macOS version, Mac model), shown in full, each of which can be left out. No address of a page and no picture unless the user adds it.
+Help > Report a Problem opens a window: what happened, up to four pictures, an optional email address for an answer, and what helps to find the cause. Each part can be left out, and all of the text can be read before it is sent.
+
+| Part | At first | What is in it |
+| --- | --- | --- |
+| App and Mac | On | Versions, the Mac's model and memory, how many windows and tabs, dark or light |
+| What was clicked last | On | The last 50 steps: names of commands from the code, errors as domain and number. `Trail.swift` only takes words that are in the code, so no title, name or address can get in. In memory only |
+| The last crash | On, if there was one in 14 days | The kind of crash and the stack, from macOS's own report, without the numbers in it that stay the same for a Mac |
+| Extensions | Off | Their names |
+| Errors from the log | Off | Of the last 15 minutes, with addresses and the user's name taken out. Reading them takes some seconds |
+
+Pictures are drawn anew, so nothing that was written into the file comes along, and made small enough to fit.
 
 - No account needed, and it is sent without the device's signature, so the server cannot connect a report with an account.
-- Sealed on the device for the owner's public key (HPKE, X-Wing, HKDF-SHA-256, ChaCha20-Poly1305), padded like records. The public key is built into the app. The private key is **never on the server**, only in the owner's password manager.
-- 5 an hour per internet address, 200 a day in total, 256 KiB each.
-- Reading them: `sync-server feedback export` on the server gives the sealed ones; `sync-server feedback open` on the owner's Mac reads those from its input, with the private key in `FEEDBACK_KEY`. `sync-server feedback key` makes a pair.
+- Sealed on the device for the owner's public key (HPKE, X-Wing, HKDF-SHA-256, ChaCha20-Poly1305), padded like records. The public key is built into the app (`ReportKey.txt`). The private key is **never on the server**, only in the owner's password manager.
+- The request has no cookies, and does not say which system or languages the user has. The server counts internet addresses in memory for its limits and writes none down. Cloudflare sees them, as with every site behind it.
+- 5 an hour per internet address, 200 a day in total, 4 MiB each with its pictures, 512 MiB kept in total.
+- Reading them: `scripts/reports.sh` on the owner's Mac gets the new ones and puts each into a folder with its text and pictures. Behind it are `sync-server feedback export` on the server and `sync-server feedback open <folder>` on the Mac, with the private key in `FEEDBACK_KEY`. `sync-server feedback key` makes a pair.
 
 ## Running it
 
-One program, one SQLite file in WAL mode, in its own LXC, listening on the LAN side behind the Cloudflare tunnel. Configuration comes from the environment:
+One program, one SQLite file in WAL mode, listening on the LAN side behind the Cloudflare tunnel. `crates/sync-server/deploy/push.sh` builds it on one machine and installs it on another, with a service and, the first time, settings with a new secret. Configuration comes from the environment:
 
 | | |
 | --- | --- |
@@ -192,7 +203,7 @@ One program, one SQLite file in WAL mode, in its own LXC, listening on the LAN s
 - What is there before the first sync goes in with the times it has, the oldest first. Otherwise old titles would beat newer ones from another device.
 - After `Error::Tampered` or `Error::Sealed`: stop, say so, delete nothing.
 - One device key per account, kept in the keychain with the account key. Its clock may not run backwards for long: a request with an older time than the last one is refused, so keep the last number too, or sign in again with a new key.
-- Not built: the windows for all this, sending the feedback, the 90 days of history, emails in other languages, and deleting unused accounts.
+- Not built: the windows for all this, the 90 days of history, emails in other languages, and deleting unused accounts.
 
 ## Decided by the owner (2026-12-26)
 

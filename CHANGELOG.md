@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0
+
+- Help > Report a Problem opens a window: say what happened, add pictures, and choose what goes along, such as the last things you clicked or the last crash. You can read all of it first. It is sealed on your Mac so that only the maker of the browser can read it, and it doesn't say who you are
+- Right-clicking a page no longer offers Siri, or services such as the search in Safari. They are still in the app's menu
+
 ## 0.6.0
 
 - The address field works as in Helium: short, with only the site bright. The first click selects it, and a click into it shows all of it
