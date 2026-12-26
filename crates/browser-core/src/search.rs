@@ -75,12 +75,19 @@ impl Engine {
         (!self.suggestions.is_empty()).then(|| self.suggestions.replace("%s", &encode(query)))
     }
 
-    /// Whether this is a page with its results, or with those of an engine everyone knows.
-    pub fn is_results(&self, url: &str) -> bool {
+    /// The pages with results, here and at the engines everyone knows.
+    pub fn results_pages(&self) -> ResultsPages<'_> {
         let known = BUILT_IN.iter().map(|[_, _, results, _]| *results);
-        known
-            .chain([self.results.as_str()])
-            .any(|results| url.starts_with(results.split("%s").next().unwrap_or_default()))
+        ResultsPages(known.chain([self.results.as_str()]).filter_map(|results| results.split("%s").next()).collect())
+    }
+}
+
+/// Made once for many pages.
+pub struct ResultsPages<'a>(Vec<&'a str>);
+
+impl ResultsPages<'_> {
+    pub fn contain(&self, url: &str) -> bool {
+        self.0.iter().any(|start| url.starts_with(start))
     }
 }
 
@@ -115,7 +122,7 @@ mod tests {
                 let url = Url::parse(&url).unwrap();
                 assert!(url.scheme() == "https" && url.query().unwrap().contains("=red+kite"), "{url}");
             }
-            assert!(Engine::default().is_results(&engine.results_url("red kite")), "{}", engine.name);
+            assert!(Engine::default().results_pages().contain(&engine.results_url("red kite")), "{}", engine.name);
         }
         assert_eq!(built_in().map(|e| e.id).collect::<std::collections::HashSet<_>>().len(), BUILT_IN.len());
     }
@@ -126,8 +133,8 @@ mod tests {
         assert_eq!(own.name, "search.example");
         assert_eq!(own.results_url("a b"), "https://www.search.example/find?q=a+b&x=1");
         assert_eq!(own.suggestions_url("a").unwrap(), "http://nas:8080/suggest?q=a");
-        assert!(own.is_results("https://www.search.example/find?q=kite&x=1"));
-        assert!(!own.is_results("https://www.search.example/about"));
+        assert!(own.results_pages().contain("https://www.search.example/find?q=kite&x=1"));
+        assert!(!own.results_pages().contain("https://www.search.example/about"));
         assert_eq!(Engine::custom("https://a.example/%s", "nothing").unwrap().suggestions_url("a"), None);
         for wrong in ["", "https://a.example/", "a.example/%s", "javascript:%s", "file:///%s"] {
             assert_eq!(Engine::custom(wrong, ""), None, "{wrong}");

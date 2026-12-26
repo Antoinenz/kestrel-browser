@@ -194,9 +194,10 @@ impl History {
             most: f64,
             url: &'a str,
         }
+        let results = engine.results_pages();
         let mut sums: HashMap<&str, Sum> = HashMap::new();
         for Entry { page, .. } in &self.entries {
-            let Some((url, host)) = front(&page.url).filter(|_| !engine.is_results(&page.url)) else { continue };
+            let Some((url, host)) = front(&page.url).filter(|_| !results.contain(&page.url)) else { continue };
             let worth = f64::from(page.visits) * recency(page, now);
             let sum = sums.entry(host).or_insert(Sum { total: 0.0, most: 0.0, url });
             sum.total += worth;
