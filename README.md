@@ -21,6 +21,7 @@ Kestrel is new and changes quickly. The name may change too.
 - Tabs you haven't used for a while sleep when memory is short. They show a picture of the page until it is back, at the place you left it.
 - The address field searches DuckDuckGo, knows your history, and understands !bangs, on your Mac and without a detour.
 - Windows and tabs come back after quitting. Private windows leave nothing behind.
+- Tabs at the top or at the side.
 - Pinned tabs, find in page, zoom, downloads.
 - Extensions made for Safari, such as Proton Pass and uBlock Origin Lite.
 - Bookmarks, and a history you can search and delete. Both can come from the browser you use now.
@@ -28,8 +29,6 @@ Kestrel is new and changes quickly. The name may change too.
 - It updates itself.
 
 The interface follows [Helium](https://helium.computer), which gets a lot right. The engine is WebKit, the one in Safari. The logic is written in Rust, with a thin layer of Swift and AppKit on top.
-
-Still to come: vertical tabs.
 
 ## Install
 

@@ -13,7 +13,7 @@
 | **Classic**: tab strip above the toolbar | The first layout | 1 |
 | **Compact**: tabs inside the toolbar, one row in total | Same | 1, after Classic |
 | **Dynamic**: like Classic, but the tab strip is gone while there is one tab | Same | 1, after Classic |
-| **Vertical**: tabs at the side, left or right, can be collapsed, can open on hover | Same | 3 |
+| **Vertical**: tabs at the side, left or right, can be collapsed, can open on hover | Done 2026-12-26, on the side where reading starts. Drag its edge to change the width, or make it so narrow that only the icons are left. Not yet: the other side, and opening on hover | 3 |
 | **Frameless mode**: the interface hides and slides in at the edges; toolbar or sidebar can be pinned | Same. Must never delay focusing the address bar | 3 |
 | Small, even spacing: 28 pt address bar, 3 pt base padding, with a "Spacious" option of 32 and 4 | Start from these sizes ([measured](#measured-from-the-pictures)) | 1 |
 | Centred address bar, short address (site name only), load progress bar, each optional | Same | 2 |

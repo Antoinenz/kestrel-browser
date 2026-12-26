@@ -143,7 +143,7 @@ Built on 2026-12-26, see [04](04-profiles.md#what-is-built).
 - Behaviours: URL vs search detection (public suffix list), history frecency, DuckDuckGo suggestions and `!bangs` (default engine, configurable; on in normal windows, off in private ones), Tab-to-search, Shift+Delete to remove a suggestion, switch-to-tab.
 
 **Tab strip** (rewrite, `NSCollectionView`-based, horizontal first)
-- Vertical tabs come later as a second view over the same model, so order, selection, pinning and drag logic stay out of the horizontal view.
+- Vertical tabs are the same view with a second way to lay out its tabs. Order, selection and pinning are in the core.
 - Chromium behaviours: **deferred tab resize on close** (tabs keep width until the mouse leaves the strip), drag reorder, tear-off to new window preserving the live web view, pinned tabs, middle-click close, tab hover pre-wake hook.
 - No AppKit Chrome-style tab library with a suitable licence was found; build in-house.
 - No hand-rolled text layout (Orion lesson); use system text controls.
@@ -255,7 +255,7 @@ Exit: both extensions work in daily use; no known visual glitches.
 ### Phase 3 - Differentiators
 - [ ] Hover pre-wake tuned by metrics; memory/battery panel
 - [ ] Customisable shortcuts and sleep policy UI
-- [ ] Vertical tabs
+- [x] Vertical tabs (`TabStrip.layList`)
 - [ ] Optional: tab groups (post-v1; Orion "projects" was not a feature, see decision (a))
 - [ ] Optional: notification bridge (Notification API to `UNUserNotificationCenter`, open tabs only)
 
