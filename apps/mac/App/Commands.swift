@@ -45,6 +45,7 @@ extension Command {
     static var save: Self { .init(title: String(localized: "Save Page As…"), symbol: "square.and.arrow.down", action: #selector(BrowserWindow.savePage), key: "s") }
     static var copyLink: Self { .init(title: String(localized: "Copy Link"), symbol: "link", action: #selector(BrowserWindow.copyLink), key: "c", flags: [.command, .shift]) }
     static var bookmark: Self { .init(title: String(localized: "Bookmark This Page"), symbol: "star", action: #selector(BrowserWindow.bookmarkPage), key: "d") }
+    static var source: Self { .init(title: String(localized: "View Page Source"), symbol: "chevron.left.forwardslash.chevron.right", action: #selector(BrowserWindow.viewSource), key: "u", flags: [.command, .option]) }
     static var inspector: Self { .init(title: String(localized: "Web Inspector"), symbol: "hammer", action: #selector(BrowserWindow.showInspector), key: "i", flags: [.command, .option]) }
 
     // The browser

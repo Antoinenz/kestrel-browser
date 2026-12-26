@@ -95,6 +95,7 @@ final class OpenProfile {
         let c = WKWebViewConfiguration()
         c.websiteDataStore = store
         c.webExtensionController = extensions?.controller
+        c.setURLSchemeHandler(SourceReader(), forURLScheme: PageSource.scheme)
         c.preferences.isElementFullscreenEnabled = true
         // Pages open tabs only after a click.
         c.preferences.javaScriptCanOpenWindowsAutomatically = false

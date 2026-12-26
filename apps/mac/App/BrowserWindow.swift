@@ -401,7 +401,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     // MARK: Menu actions
 
     @objc func duplicateTab(_ sender: Any?) { if let selected { duplicate(selected) } }
-    func duplicate(_ tab: Tab) { if let url = tab.url { open(URLRequest(url: url), from: tab, select: true) } }
+    func duplicate(_ tab: Tab) { if let url = tab.url { open(URLRequest(url: url), from: tab, select: true).source = tab.source } }
     @objc func closeTab(_ sender: Any?) { if let selected { close(selected) } }
     @objc func openLocation(_ sender: Any?) { window.makeFirstResponder(omnibox.field) }
     @objc func findInPage(_ sender: Any?) { find.open() }
@@ -503,6 +503,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         switch item.action {
         case #selector(findInPage), #selector(findNext), #selector(findPrevious): return view != nil && selected?.trouble == nil
         case #selector(showInspector), #selector(savePage): return view != nil && selected?.trouble == nil
+        case #selector(viewSource): return PageSource.isThere && view != nil && selected?.trouble == nil && selected?.isDocument == false && selected?.source?.url != selected?.url
         case #selector(copyLink), #selector(duplicateTab): return selected?.url != nil
         case #selector(deleteData): return profile.id != nil
         case #selector(bookmarkPage):

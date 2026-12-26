@@ -16,6 +16,8 @@ final class Tab: NSObject {
     /// It plays something that can be heard, or could if it was not muted.
     private(set) var isHeard = false
     private var ear: Watch?
+    /// What it shows instead of a page.
+    var source: PageSource?
 
     /// How the page last looked, taken when the user left it.
     var picture: Picture?
@@ -75,6 +77,7 @@ final class Tab: NSObject {
         return saved?.url ?? webView?.url
     }
     var title: String {
+        if let source, source.url == url { return source.title }
         if saved != nil, !savedTitle.isEmpty { return savedTitle }
         if saved == nil, trouble == nil, let title = webView?.title, !title.isEmpty { return title }
         guard let url else { return webView == nil ? String(localized: "New Tab") : String(localized: "Loading…") }

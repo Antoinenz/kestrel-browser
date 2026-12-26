@@ -18,7 +18,7 @@ extension Tab: WKNavigationDelegate {
         }
         // At the start, extensions may still be on their way.
         if action.targetFrame?.isMainFrame != false { await owner?.profile.extensions?.ready() }
-        guard WKWebView.handlesURLScheme(url.scheme ?? "") || url.scheme == "webkit-extension" else {
+        guard WKWebView.handlesURLScheme(url.scheme ?? "") || ["webkit-extension", PageSource.scheme].contains(url.scheme) else {
             if isClick || action.sourceFrame.isMainFrame { offer(url, isClick: isClick) }
             return .cancel
         }
