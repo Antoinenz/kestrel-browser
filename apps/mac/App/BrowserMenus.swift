@@ -44,11 +44,27 @@ extension BrowserWindow {
     private var shareItem: [NSMenuItem] { (selected?.url).map { [NSSharingServicePicker(items: [$0]).standardShareMenuItem] } ?? [] }
 
     /// The last pages, after a line. Also for the menu bar.
-    var historyItems: [NSMenuItem] { items(for: profile.core.recentPages(text: "", limit: 12).map { ($0.url, $0.title) }) }
-    var bookmarkItems: [NSMenuItem] { items(for: profile.marks.bookmarks().map { ($0.url, $0.title) }) }
+    var historyItems: [NSMenuItem] {
+        let pages = profile.core.recentPages(text: "", limit: 12)
+        return pages.isEmpty ? [] : [.separator()] + items(for: pages.map { ($0.url, $0.title) })
+    }
+    var bookmarkItems: [NSMenuItem] {
+        let shelf = items(in: Shelf(profile.marks.bookmarks()))
+        return shelf.isEmpty ? [] : [.separator()] + shelf
+    }
+    private func items(in shelf: Shelf) -> [NSMenuItem] {
+        shelf.folders.map { folder in
+            .late(folder.name, "folder") { [weak self] in
+                guard let self else { return [] }
+                let all = NSMenuItem.action(String(localized: "Open All in New Tabs")) { [weak self] in
+                    for page in folder.pages { if let url = URL(string: page.url) { self?.open(URLRequest(url: url), from: nil, select: false) } }
+                }
+                return items(in: folder) + (folder.pages.count > 1 ? [.separator(), all] : [])
+            }
+        } + items(for: shelf.pages.map { ($0.url, $0.title) })
+    }
     private func items(for pages: [(url: String, title: String)]) -> [NSMenuItem] {
-        guard !pages.isEmpty else { return [] }
-        return [.separator()] + pages.compactMap { page in
+        pages.compactMap { page in
             guard let url = URL(string: page.url) else { return nil }
             let name = page.title.isEmpty ? page.url : page.title
             let item = NSMenuItem.action(name.count > 50 ? name.prefix(49) + "…" : name) { [weak self] in

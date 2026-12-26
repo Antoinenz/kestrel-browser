@@ -415,7 +415,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     var isBookmarked: Bool { (selected?.url).map { profile.marks.isBookmarked(url: $0.absoluteString) } ?? false }
     @objc func bookmarkPage(_ sender: Any?) {
         guard let selected, let url = selected.url?.absoluteString else { return }
-        if isBookmarked { profile.marks.forgetBookmark(url: url) } else { profile.marks.saveBookmark(url: url, title: selected.title) }
+        if isBookmarked { profile.marks.forgetBookmark(url: url, folder: nil) } else { profile.marks.saveBookmark(url: url, title: selected.title) }
         session.bookmarksChanged()
     }
     func bookmarksChanged() { bar.showStar() }

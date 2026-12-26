@@ -121,10 +121,3 @@ enum MainMenu {
         return menu
     }
 }
-
-/// Makes the items of a menu in the menu bar when they are needed.
-private final class Filler: NSObject, NSMenuDelegate {
-    private let make: () -> [NSMenuItem]
-    init(_ make: @escaping () -> [NSMenuItem]) { self.make = make }
-    func menuNeedsUpdate(_ menu: NSMenu) { menu.items = make() }
-}

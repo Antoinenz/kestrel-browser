@@ -10,6 +10,25 @@ extension NSMenuItem {
         item.representedObject = action
         return item
     }
+
+    /// An item with a submenu that is only filled when it opens.
+    static func late(_ title: String, _ symbol: String, _ make: @escaping () -> [NSMenuItem]) -> NSMenuItem {
+        let menu = NSMenu(), item = holder(title, symbol, menu), filler = LateFiller(make)
+        menu.delegate = filler
+        item.representedObject = filler
+        return item
+    }
+}
+
+/// Makes the items of a menu when they are needed.
+class Filler: NSObject, NSMenuDelegate {
+    private let make: () -> [NSMenuItem]
+    init(_ make: @escaping () -> [NSMenuItem]) { self.make = make }
+    func menuNeedsUpdate(_ menu: NSMenu) { menu.items = make() }
+}
+private final class LateFiller: Filler {
+    /// Otherwise each key press with Command would make the items, to look for its key among them.
+    func menuHasKeyEquivalent(_ menu: NSMenu, for event: NSEvent, target: AutoreleasingUnsafeMutablePointer<AnyObject?>, action: UnsafeMutablePointer<Selector?>) -> Bool { false }
 }
 
 private final class MenuAction: NSObject {
