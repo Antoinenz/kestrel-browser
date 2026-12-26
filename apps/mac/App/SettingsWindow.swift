@@ -1,3 +1,4 @@
+import BrowserCore
 import SwiftUI
 
 /// The settings: a row of icons, and one short page for each. The window takes the size of the page.
@@ -11,7 +12,7 @@ final class SettingsWindow: NSTabViewController {
         transitionOptions = []
         add(.general, String(localized: "General"), "gearshape", GeneralPage())
         add(.appearance, String(localized: "Appearance"), "paintbrush", AppearancePage(session: session))
-        add(.search, String(localized: "Search"), "magnifyingglass", SearchPage())
+        add(.search, String(localized: "Search"), "magnifyingglass", SearchPage(session: session))
         add(.privacy, String(localized: "Privacy"), "hand.raised", PrivacyPage(session: session))
         add(.profiles, String(localized: "Profiles"), "person.crop.circle", ProfilesPage(session: session))
         add(.extensions, String(localized: "Extensions"), "puzzlepiece.extension", ExtensionsPage(session: session))
@@ -65,9 +66,11 @@ final class SettingsWindow: NSTabViewController {
 
 /// What a choice means, in small print below it.
 private struct Note: View {
-    let text: LocalizedStringKey
-    init(_ text: LocalizedStringKey) { self.text = text }
-    var body: some View { Text(text).font(.callout).foregroundStyle(.secondary).frame(maxWidth: 330, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
+    let text: Text
+    init(_ text: LocalizedStringKey) { self.text = Text(text) }
+    /// Exactly as it is, also if there is an address in it.
+    init(plain text: String) { self.text = Text(verbatim: text) }
+    var body: some View { text.font(.callout).foregroundStyle(.secondary).frame(maxWidth: 330, alignment: .leading).fixedSize(horizontal: false, vertical: true) }
 }
 /// A name on the left, and on the right what can be chosen.
 struct Choices<Content: View>: View {
@@ -91,6 +94,7 @@ struct Page<Content: View>: View {
 
 private struct GeneralPage: View {
     @AppStorage("restoresTabs") private var restoresTabs = true
+    @AppStorage("holdsToQuit") private var holdsToQuit = true
     @AppStorage("downloads") private var downloads = ""
     @State private var isDefault = AppDelegate.isDefaultBrowser
 
@@ -102,6 +106,10 @@ private struct GeneralPage: View {
             Choices("Other browsers:") { Button("Import Bookmarks and History…") { AppDelegate.shared?.showImport(nil) } }
             Divider()
             Choices("When it opens:") { Toggle("Bring back the windows and tabs from last time", isOn: $restoresTabs) }
+            Choices("When it quits:") {
+                Toggle("Hold ⌘Q to quit", isOn: $holdsToQuit)
+                Note("So that nothing closes when you meant ⌘W.").padding(.leading, 20)
+            }
             Divider()
             Choices("Save downloads in:") {
                 Picker("Save downloads in:", selection: Binding { false } set: { if $0 { choose() } }) {
@@ -181,22 +189,43 @@ private struct AppearancePage: View {
 }
 
 private struct SearchPage: View {
+    let session: Session
+    @AppStorage("searchEngine") private var engine = "duckduckgo"
+    @AppStorage("searchAddress") private var address = ""
+    @AppStorage("suggestionsAddress") private var suggestions = ""
     @AppStorage("suggestsSearches") private var suggestsSearches = true
     @AppStorage("suggestsHistory") private var suggestsHistory = true
 
     var body: some View {
         Page {
             Choices("Search engine:") {
-                Text(verbatim: "DuckDuckGo")
+                Picker("Search engine:", selection: $engine) {
+                    ForEach(searchEngines(), id: \.id) { Text(verbatim: $0.name).tag($0.id) }
+                    Divider()
+                    Text("Another…").tag("custom")
+                }
+                .labelsHidden().fixedSize()
+                if engine == "custom" { own }
                 Note("Start with a bang to search somewhere else, such as **!w** for Wikipedia.")
             }
             Divider()
             Choices("While typing, suggest:") {
                 Toggle("Searches", isOn: $suggestsSearches)
-                Note("For these, what you type in the address field is sent to DuckDuckGo. Never in a private window.").padding(.leading, 20)
+                Note("For these, what you type in the address field is sent to the search engine. Never in a private window.").padding(.leading, 20)
                 Toggle("Pages from the history and bookmarks", isOn: $suggestsHistory)
             }
         }
+        .onChange(of: [engine, address, suggestions]) {
+            Settings.chooseEngine()
+            session.followSettings()
+        }
+    }
+
+    @ViewBuilder private var own: some View {
+        TextField("Address for searches", text: $address, prompt: Text(verbatim: "https://example.com/search?q=%s")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 330)
+        TextField("Address for suggestions", text: $suggestions, prompt: Text("For suggestions, if it has any")).textFieldStyle(.roundedBorder).labelsHidden().frame(width: 330)
+        Note(plain: canSearchWith(results: address) ? String(localized: "Put %s where the words go.")
+            : String(localized: "Put %s where the words go, as in https://example.com/search?q=%s. Until then DuckDuckGo is used."))
     }
 }
 

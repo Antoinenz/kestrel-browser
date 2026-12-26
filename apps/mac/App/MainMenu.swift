@@ -19,7 +19,7 @@ enum MainMenu {
             item(String(localized: "Hide Others"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
             item(String(localized: "Show All"), #selector(NSApplication.unhideAllApplications(_:))),
             .separator(),
-            item(String(localized: "Quit \(name)"), #selector(NSApplication.terminate(_:)), "q"),
+            item(String(localized: "Quit \(name)"), #selector(AppDelegate.quit(_:)), "q"),
         ])
         let file = menu(String(localized: "File"), [
             Command.newTab.item, Command.newWindow.item, Command.newPrivateWindow.item,

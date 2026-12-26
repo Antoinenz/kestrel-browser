@@ -31,6 +31,7 @@ final class Checks {
             case "--check-typing": await checks.typing()
             case "--check-address": await checks.address()
             case "--check-edges": await checks.edges()
+            case "--check-choices": await checks.choices()
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
@@ -766,6 +767,62 @@ final class Checks {
     }
 
     // MARK: The address
+
+    // MARK: The search engine, and quitting
+
+    private func choices() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = windowForClicks().0, box = window.omnibox, app = AppDelegate.shared!
+        box.isOffline = true
+        app.useForChecks(session)
+        func set(_ values: [String: Any]) { UserDefaults.standard.register(defaults: values); Settings.chooseEngine(); session.followSettings() }
+        func leads(_ text: String) -> String { window.profile.core.resolve(text: text)?.url ?? "" }
+        expect(Settings.engine == "DuckDuckGo" && leads("red kite") == "https://duckduckgo.com/?q=red+kite", "DuckDuckGo is the default")
+        for engine in searchEngines() {
+            set(["searchEngine": engine.id])
+            let ask = window.profile.core.searchSuggestionsUrl(text: "red kite") ?? ""
+            expect(Settings.engine == engine.name && leads("red kite").hasSuffix("=red+kite") && ask.hasSuffix("=red+kite"), "\(engine.name) can be chosen")
+            expect(box.field.placeholderString == "Search \(engine.name) or type an address", "and the address field says so")
+        }
+        expect(leads("!w kite").contains("wikipedia") && leads("rossi.nz") == "https://rossi.nz/", "bangs and addresses lead where they did")
+        app.openSettings(.search)
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(app.panels.window("Settings")!, "87-search")
+        set(["searchEngine": "custom", "searchAddress": "https://www.find.example/?find=%s"])
+        expect(Settings.engine == "find.example" && leads("red kite") == "https://www.find.example/?find=red+kite", "so can one of the user's own")
+        expect(window.profile.core.searchSuggestionsUrl(text: "red") == nil, "which needs no suggestions")
+        try? await Task.sleep(for: .milliseconds(500))
+        await picture(app.panels.window("Settings")!, "88-search-own")
+        set(["searchAddress": "find.example"])
+        expect(Settings.engine == "DuckDuckGo", "without a place for the words it can't be used")
+        app.openSettings(.general)
+        try? await Task.sleep(for: .milliseconds(500))
+        await picture(app.panels.window("Settings")!, "89-general")
+        app.panels.close("Settings")
+        set(["searchEngine": "duckduckgo", "searchAddress": ""])
+
+        // Quitting
+        func key(_ kind: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = .command) -> NSEvent {
+            NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0, context: nil,
+                             characters: kind == .flagsChanged ? "" : "q", charactersIgnoringModifiers: kind == .flagsChanged ? "" : "q", isARepeat: false, keyCode: kind == .flagsChanged ? 55 : 12)!
+        }
+        func hold(_ then: NSEvent?) -> (isMeant: Bool, time: Duration) {
+            if let then { NSApp.postEvent(then, atStart: false) }
+            let start = ContinuousClock.now
+            return (HoldToQuit.isMeant(by: key(.keyDown)), ContinuousClock.now - start)
+        }
+        let tap = hold(key(.keyUp)), slip = hold(key(.flagsChanged, [])), long = hold(nil)
+        expect(!tap.isMeant && tap.time < .seconds(0.5), "a short press of ⌘Q does not quit \(tap)")
+        expect(!slip.isMeant && slip.time < .seconds(0.5), "nor does letting go of ⌘ \(slip)")
+        expect(long.isMeant && long.time > .seconds(HoldToQuit.time - 0.05), "holding it does \(long)")
+        for _ in 0..<5 { NSApp.postEvent(key(.keyDown), atStart: false) }
+        expect(hold(key(.keyUp)).isMeant == false, "however often the key repeats")
+        let sign = NSApp.windows.last { "\(type(of: $0))".contains("HoldSign") && $0.isVisible }
+        expect(sign != nil, "a sign says so")
+        if let sign { await picture(sign, "86-quit") }
+        await until("and goes away") { !NSApp.windows.contains { "\(type(of: $0))".contains("HoldSign") && $0.isVisible } }
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
 
     // MARK: The edges of the page
 

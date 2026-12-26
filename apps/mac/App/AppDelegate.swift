@@ -83,6 +83,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool { true }
 
+    /// From the menu, by hand or with its keys.
+    @objc func quit(_ sender: Any?) {
+        if Settings.holdsToQuit, let press = NSApp.currentEvent, press.type == .keyDown, !HoldToQuit.isMeant(by: press) { return }
+        NSApp.terminate(sender)
+    }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let session else { return .terminateNow }
         Task {
