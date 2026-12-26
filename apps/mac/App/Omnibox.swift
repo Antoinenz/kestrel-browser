@@ -165,7 +165,7 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         return core.matchingBangs(text: text, limit: 6).filter { $0.site != site }.prefix(5).map { Row(kind: .bang, text: "!" + $0.trigger, detail: $0.site) }
     }
     /// Without what every address has.
-    private static func short(_ url: String) -> String {
+    static func short(_ url: String) -> String {
         guard let parts = URL(string: url), let host = parts.host() else { return url }
         let path = parts.path(percentEncoded: false)
         return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + (path == "/" ? "" : path)

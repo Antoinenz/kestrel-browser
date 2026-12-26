@@ -8,8 +8,8 @@ extension NSView {
     var isMirrored: Bool { userInterfaceLayoutDirection == .rightToLeft }
 }
 
-/// Tabs, then toolbar, then page. With the tabs at the side the toolbar comes first. The find bar and the suggestions lie
-/// over the page.
+/// Tabs, then toolbar, then page. With the tabs at the side the toolbar comes first. The find bar, the suggestions and what
+/// is said about a tab lie over the page.
 final class RootView: NSView {
     private let edge = SideEdge()
     /// How wide the tabs are at the side, or nothing when they are at the top.
@@ -17,11 +17,11 @@ final class RootView: NSView {
     /// The window buttons are not there in full screen.
     var isFullScreen = false { didSet { needsLayout = true } }
     private let strip: NSView, bar: NSView, content: NSView, find: NSView, list: NSView
-    init(strip: NSView, bar: NSView, content: NSView, find: NSView, list: NSView) {
+    init(strip: NSView, bar: NSView, content: NSView, find: NSView, list: NSView, card: NSView) {
         (self.strip, self.bar, self.content, self.find, self.list) = (strip, bar, content, find, list)
         super.init(frame: .zero)
         wantsLayer = true
-        for view in [content, find, strip, edge, list, bar] { addSubview(view) }
+        for view in [content, find, strip, edge, list, bar, card] { addSubview(view) }
         edge.onDrag = { [weak self] x in
             guard let self else { return }
             let width = (isMirrored ? bounds.width - x : x) - Look.gap

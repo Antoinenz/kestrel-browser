@@ -43,7 +43,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         window.minSize = NSSize(width: 480, height: 320)
         // Private windows are always dark, so nobody takes one for another window.
         if profile.id == nil { window.appearance = NSAppearance(named: .darkAqua) }
-        let root = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list)
+        let root = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list, card: strip.card)
         root.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
         window.contentView = root
         placeTabs()

@@ -29,6 +29,8 @@ final class TabStrip: NSView {
     private var offset: CGFloat = 0
     private var shouldReveal = false
     private weak var shown: Tab?
+    /// What it says about the tab under the pointer. The window puts it over the page.
+    let card = TabCard()
 
     init(browser: BrowserWindow) {
         self.browser = browser
@@ -64,7 +66,7 @@ final class TabStrip: NSView {
         for (item, tab) in zip(items, tabs) {
             item.show(tab, icon: browser.profile.icons.icon(for: tab.url), selected: tab === browser.selected)
         }
-        if shown !== browser.selected { (shown, shouldReveal) = (browser.selected, true) }
+        if shown !== browser.selected { (shown, shouldReveal) = (browser.selected, true); card.hide() }
         needsLayout = true
         // A window that is not there may not be laid out for a long time.
         if window?.isVisible != true { sweep(to: 0) }
@@ -84,7 +86,7 @@ final class TabStrip: NSView {
         // More at a time would be a blur, and a window that changes its size moves everything by itself.
         var moves = isSame && window?.isVisible == true && Motion.amount != .none && changes.map { $0 <= 3 } ?? false
         let before = moves ? items.map { (place(of: $0), seen($0)) } : [], sign = moves ? seen(plus) : .zero
-        if !isSame { items.forEach { $0.stop() }; plus.layer?.removeAllAnimations() }
+        if !isSame { items.forEach { $0.stop() }; plus.layer?.removeAllAnimations(); card.hide() }
         if changes != nil || !isSame, !moves { sweep(to: 0) }
         (laid, changes) = ((bounds.size, isAtSide), nil)
 
@@ -119,6 +121,7 @@ final class TabStrip: NSView {
             item.isInView = item.superview === self || list.bounds.intersects(item.frame)
         }
         findPointer()
+        if card.tab !== hovered?.tab { card.hide() }
         drawLines()
     }
     private func place(of view: NSView) -> NSRect { convert(view.frame, from: view.superview) }
@@ -197,6 +200,7 @@ final class TabStrip: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         guard isAtSide else { return super.scrollWheel(with: event) }
+        card.hide()
         offset -= event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 10)
         needsLayout = true
     }
@@ -240,8 +244,10 @@ final class TabStrip: NSView {
     override func mouseMoved(with event: NSEvent) { pointerMoved() }
     func pointerMoved() {
         findPointer()
-        guard let hovered, hovered !== rested else { return }
+        guard hovered !== rested || hovered == nil && card.tab != nil else { return }
         rested = hovered
+        card.point(at: hovered?.tab, hovered, isBeside: isAtSide)
+        guard hovered != nil else { return }
         // Resting on a sleeping tab wakes it, so it is often ready before the click. A tab that only came to lie under the
         // pointer does not count.
         dwell = .scheduledTimer(withTimeInterval: 0.1, repeats: false) { [weak self] _ in
@@ -250,6 +256,7 @@ final class TabStrip: NSView {
     }
     override func mouseExited(with event: NSEvent) {
         findPointer()
+        card.hide()
         guard frozenWidth != nil else { return }
         (frozenWidth, changes) = (nil, changes ?? 0)
         needsLayout = true
@@ -269,6 +276,7 @@ final class TabStrip: NSView {
     @objc private func windowTurned() {
         isDim = window?.isMainWindow != true
         findPointer()
+        card.hide()
     }
 
     /// The tab that follows the pointer, and where it is.
@@ -280,6 +288,7 @@ final class TabStrip: NSView {
         return NSPoint(x: isMirrored ? bounds.width - at.x : at.x, y: at.y)
     }
     func press(_ tab: Tab, _ event: NSEvent) {
+        card.hide()
         browser.select(tab)
         guard let i = browser.tabs.firstIndex(of: tab), slots.indices.contains(i) else { return }
         let at = position(event)
@@ -438,7 +447,6 @@ final class TabItem: NSView {
         (self.selected, isPinned) = (selected, now.isPinned)
         if label.stringValue != title { label.stringValue = title }
         icon.image = image
-        toolTip = title
         setAccessibilityLabel(now.isAsleep ? String(localized: "\(title), asleep") : title)
         setAccessibilityValue(selected ? 1 : 0)
         if now.loads != (loadsSince != nil) { loadsSince = now.loads ? CACurrentMediaTime() : nil }
@@ -562,6 +570,9 @@ final class TabItem: NSView {
     override func mouseDragged(with event: NSEvent) { strip.pull(event) }
     override func mouseUp(with event: NSEvent) { strip.release() }
     override func otherMouseDown(with event: NSEvent) { if event.buttonNumber == 2 { closeTab() } }
-    override func menu(for event: NSEvent) -> NSMenu? { tab.flatMap { $0.owner?.menu(for: $0) } }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        strip.card.hide()
+        return tab.flatMap { $0.owner?.menu(for: $0) }
+    }
     @objc private func closeTab() { strip.close(self) }
 }

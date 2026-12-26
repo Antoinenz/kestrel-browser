@@ -191,6 +191,11 @@ final class Tab: NSObject {
         return await isPlaying(view) ? "playing" : nil
     }
 
+    var playsSound: Bool {
+        guard let webView, webView.responds(to: Selector(("_isPlayingAudio"))) else { return false }
+        return webView.value(forKey: "_isPlayingAudio") as? Bool == true
+    }
+
     /// The public question answers "playing" for paused sound and muted video too (macOS 27), so it is only the fallback.
     private func isPlaying(_ view: WKWebView) async -> Bool {
         let exact = ["_isPlayingAudio", "_isPictureInPictureActive"].filter { view.responds(to: Selector($0)) }
@@ -203,14 +208,28 @@ final class Tab: NSObject {
         return (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value ?? 0
     }
 
-    /// What the page's process uses, compressed and swapped memory included.
-    var megabytes: Int {
+    /// Pages of the same site often do, and then what it uses can't be told apart.
+    var sharesProcess: Bool {
+        let mine = process
+        return mine > 0 && owner?.session.windows.flatMap(\.tabs).contains { $0 !== self && $0.process == mine } ?? false
+    }
+    private var usage: rusage_info_v4? {
         var info = rusage_info_v4()
+        let process = process
         let ok = withUnsafeMutablePointer(to: &info) { p in
             p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(process, RUSAGE_INFO_V4, $0) }
         }
-        return process > 0 && ok == 0 ? Int(info.ri_phys_footprint / 1_048_576) : 0
+        return process > 0 && ok == 0 ? info : nil
     }
+    /// What the page's process uses, compressed and swapped memory included.
+    var megabytes: Int { usage.map { Int($0.ri_phys_footprint / 1_048_576) } ?? 0 }
+    /// For how many seconds the page's process has kept a processor core busy.
+    var processorTime: Double { usage.map { Double($0.ri_user_time + $0.ri_system_time) * Self.tick } ?? 0 }
+    private static let tick: Double = {
+        var base = mach_timebase_info()
+        mach_timebase_info(&base)
+        return Double(base.numer) / Double(base.denom) / 1e9
+    }()
 
     func drop() {
         watch?.cancel()
