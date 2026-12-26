@@ -3,10 +3,11 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var session: Session!
-    private let updater = Updater()
+    private var updater = Updater()
     private var opensAgain = false
     #if DEBUG
     func useForChecks(_ session: Session) { self.session = session }
+    func useForChecks(_ session: Session, _ updater: Updater) { (self.session, self.updater) = (session, updater) }
     #endif
     private var sleeper: Sleeper?
     /// Links that other apps sent before the windows were there.
@@ -28,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             NSApp.setActivationPolicy(.accessory)
             return Checks.start(check)
         }
+        if Bundle.main.bundleIdentifier == Checks.otherApp { return Checks.wasOpened() }
         #endif
         let folder = URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "browser")
         guard let session = open(folder) else { return NSApp.terminate(nil) }
@@ -89,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 if Settings.updatesAutomatically || opensAgain { try updater?.install(mayAsk: opensAgain) }
             } catch where opensAgain {
                 // The user is waiting for it. Otherwise the next time will do.
-                tell(String(localized: "The update did not work"), error.localizedDescription)
+                await tell(String(localized: "The update did not work"), error.localizedDescription)
             } catch {}
             if opensAgain { try? updater?.openAfterQuitting() }
             sender.reply(toApplicationShouldTerminate: true)
@@ -103,43 +105,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Task {
             do {
                 try await updater?.look()
-                if let release = updater?.ready?.release { offer(release) } else {
-                    tell(String(localized: "You have the newest version"), String(localized: "Version \(Self.version)"))
+                if let release = updater?.ready?.release { await offer(release) } else {
+                    await tell(String(localized: "You have the newest version"), String(localized: "Version \(Self.version)"))
                 }
-            } catch { tell(String(localized: "Looking for updates did not work"), error.localizedDescription) }
+            } catch { await tell(String(localized: "Looking for updates did not work"), error.localizedDescription) }
         }
     }
-    private func offer(_ release: Updater.Release) {
+    private func offer(_ release: Updater.Release) async {
         let alert = NSAlert()
         alert.messageText = String(localized: "Version \(release.version) is ready")
         alert.informativeText = [release.notes, String(localized: "Your tabs come back after relaunching.")].filter { !$0.isEmpty }.joined(separator: "\n\n")
         alert.addButton(withTitle: String(localized: "Relaunch Now"))
         alert.addButton(withTitle: String(localized: "Later"))
-        if alert.runModal() == .alertFirstButtonReturn { relaunchToUpdate(nil) }
+        if await alert.show(in: nil) == .alertFirstButtonReturn { await relaunch() }
     }
-    @objc func relaunchToUpdate(_ sender: Any?) {
+    @objc func relaunchToUpdate(_ sender: Any?) { Task { await relaunch() } }
+    private func relaunch() async {
         if let loss = session.unfinished {
             let alert = NSAlert()
             alert.messageText = String(localized: "Relaunch now?")
             alert.informativeText = loss
             alert.addButton(withTitle: String(localized: "Relaunch"))
             alert.addButton(withTitle: String(localized: "Cancel"))
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            guard await alert.show(in: nil) == .alertFirstButtonReturn else { return }
         }
         opensAgain = true
-        NSApp.terminate(nil)
+        outsideOfTasks { NSApp.terminate(nil) }
     }
     @objc func showNews(_ sender: Any?) {
         guard let release = updater?.ready?.release else { return }
-        tell(String(localized: "New in version \(release.version)"), release.notes)
+        Task { await tell(String(localized: "New in version \(release.version)"), release.notes) }
     }
     @objc func toggleAutomaticUpdates(_ sender: Any?) { Settings.updatesAutomatically.toggle() }
 
-    private func tell(_ title: String, _ text: String) {
+    private func tell(_ title: String, _ text: String) async {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = text
-        alert.runModal()
+        await alert.show(in: nil)
     }
     static let version: String = {
         let info = Bundle.main.infoDictionary ?? [:]
@@ -245,4 +248,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func reportProblem(_ sender: Any?) { visit("/issues/new") }
     private func visit(_ path: String) { URL(string: Self.home + path).map(visit) }
     func visit(_ url: URL) { inFront { $0.open(URLRequest(url: url), from: nil, select: true) } }
+}
+
+extension NSAlert {
+    /// On the window if it can take a question now, and by itself otherwise.
+    @discardableResult func show(in window: NSWindow?) async -> NSApplication.ModalResponse {
+        if let window, window.isVisible, window.attachedSheet == nil { return await beginSheetModal(for: window) }
+        return await withCheckedContinuation { answer in outsideOfTasks { answer.resume(returning: self.runModal()) } }
+    }
+}
+
+/// For what only returns when the user has answered, or when the app may quit. From inside a task, it would keep every
+/// other task on the main actor waiting. Quitting needs one to write everything down, so it would never end.
+func outsideOfTasks(_ work: @escaping @MainActor () -> Void) {
+    RunLoop.main.perform(inModes: [.default, .modalPanel]) { MainActor.assumeIsolated(work) }
 }

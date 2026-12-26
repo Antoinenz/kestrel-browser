@@ -222,12 +222,6 @@ import WebKit
     }
 }
 
-extension NSAlert {
-    @discardableResult func show(in window: NSWindow?) async -> NSApplication.ModalResponse {
-        if let window, window.isVisible, window.attachedSheet == nil { await beginSheetModal(for: window) } else { runModal() }
-    }
-}
-
 // MARK: - What extensions ask for
 
 extension Extensions: WKWebExtensionControllerDelegate {

@@ -17,6 +17,7 @@ final class Checks {
 
     static func start(_ name: String) {
         setvbuf(stdout, nil, _IOLBF, 0)
+        if name == "--check-relaunch-copy" { return getUpdated() }
         Task {
             let checks = await Checks()
             switch name {
@@ -229,7 +230,7 @@ final class Checks {
         try! files.copyItem(at: Bundle.main.bundleURL, to: app)
 
         /// Puts a version on the test site.
-        func publish(_ version: String, inside: String? = nil, id: String? = nil, minimum: String = "15.4", signedBy key: Curve25519.Signing.PrivateKey, damaged: Bool = false) {
+        func publish(_ version: String, inside: String? = nil, id: String? = nil, also more: [String: Any] = [:], minimum: String = "15.4", signedBy key: Curve25519.Signing.PrivateKey, damaged: Bool = false) {
             let new = folder.appending(path: "New/Browser.app"), zip = folder.appending(path: "new.zip")
             try? files.removeItem(at: new.deletingLastPathComponent())
             try! files.createDirectory(at: new.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -237,6 +238,7 @@ final class Checks {
             var info = Updater.info(new)
             info["CFBundleShortVersionString"] = inside ?? version
             if let id { info["CFBundleIdentifier"] = id }
+            info.merge(more) { $1 }
             try! PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0).write(to: new.appending(path: "Contents/Info.plist"))
             tool("/usr/bin/codesign", "--force", "-s", "-", new.path)
             try? files.removeItem(at: zip)
@@ -279,8 +281,11 @@ final class Checks {
         try? await updater.look()
         expect(updater.ready == nil, "the version that is installed is not an update")
         publish("99.0.0", signedBy: maker)
+        let first = Task { try await updater.look() }
+        await Task.yield()
         do { try await updater.look() } catch { print("      ", error.localizedDescription) }
-        expect(updater.ready?.release.version == "99.0.0", "a newer one gets ready")
+        expect(updater.ready?.release.version == "99.0.0", "a newer one gets ready, also for who asks while it is on its way")
+        try? await first.value
         expect(installed() == current, "without touching the app")
         publish("99.0.1", signedBy: maker)
         try? await updater.look()
@@ -308,7 +313,64 @@ final class Checks {
         expect(panels.window("Settings")?.title == "Updates", "the settings have a page for updates")
         await picture(panels.window("Settings")!, "11-updates")
         panels.close("Settings")
+
+        // The whole way, in another copy that runs by itself: it finds the update, “Relaunch Now” is clicked, and the new one opens.
+        // It gets a name of its own, so that macOS does not take it for the app that is used for trying things out.
+        publish("1.0.0", id: Self.otherApp, signedBy: maker)
+        try! files.removeItem(at: app)
+        try! files.moveItem(at: folder.appending(path: "New/Browser.app"), to: app)
+        // What a browser writes counts as from the web, and macOS would ask on the screen before opening it.
+        tool("/usr/bin/xattr", "-dr", "com.apple.quarantine", app.path)
+        publish("99.0.0", id: Self.otherApp, also: ["LSBackgroundOnly": true], signedBy: maker)
+        let copy = Process(), start = ContinuousClock.now
+        (copy.executableURL, copy.arguments) = (app.appending(path: "Contents/MacOS/\(Bundle.main.executableURL!.lastPathComponent)"), ["--check-relaunch-copy"])
+        copy.environment = ProcessInfo.processInfo.environment.merging([
+            "CFFIXED_USER_HOME": folder.path, "CHECK_FEED": site.absoluteString,
+            "CHECK_KEY": maker.publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined(),
+        ]) { $1 }
+        try! copy.run()
+        await until("“Relaunch Now” lets the app quit") { !copy.isRunning }
+        if copy.isRunning { copy.terminate() }
+        copy.waitUntilExit()
+        print("       after", ContinuousClock.now - start, copy.terminationReason == .exit ? "by itself, with" : "by the signal", copy.terminationStatus)
+        expect(installed() == "99.0.0" && Updater.isIntact(app), "with the new version in place")
+        let mark = app.appendingPathExtension("opened")
+        await until("which opens by itself") { (try? String(contentsOf: mark, encoding: .utf8)) == "99.0.0" }
+        tool("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", "-u", app.path)
         print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
+    /// What the copies are called that `update` tries updating on.
+    static let otherApp = "com.example.updated"
+    /// Runs in the copy that gets updated: does what someone does who looks for updates and wants the new version now.
+    private static func getUpdated() {
+        let values = ProcessInfo.processInfo.environment, folder = URL(filePath: values["CFFIXED_USER_HOME"]!)
+        let updater = Updater(feed: URL(string: values["CHECK_FEED"]!)!, key: Data(hex: values["CHECK_KEY"]!)!, app: Bundle.main.bundleURL)!
+        let session = try! Session(folder: folder.appending(path: "Copy"), updater: updater)
+        session.newWindow()
+        AppDelegate.shared!.useForChecks(session, updater)
+        AppDelegate.shared!.checkForUpdates(nil)
+        // Clicks come from outside of every task, as those of a mouse do.
+        var isClicked = false
+        let clicks = Timer(timeInterval: 0.05, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                guard !isClicked, let button = button("Relaunch Now", in: NSApp.modalWindow?.contentView) else { return }
+                isClicked = true
+                button.performClick(nil)
+            }
+        }
+        RunLoop.main.add(clicks, forMode: .common)
+    }
+    private static func button(_ title: String, in view: NSView?) -> NSButton? {
+        if let button = view as? NSButton, button.title == title { return button }
+        for part in view?.subviews ?? [] { if let found = button(title, in: part) { return found } }
+        return nil
+    }
+    /// Runs in the new version, which macOS opened: leaves a note, and stays until the old one has seen it.
+    static func wasOpened() {
+        let app = Bundle.main.bundleURL
+        try? (Updater.info(app)["CFBundleShortVersionString"] as? String)?.write(to: app.appendingPathExtension("opened"), atomically: true, encoding: .utf8)
+        Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { _ in exit(0) }
     }
 
     // MARK: Menus
@@ -1883,7 +1945,12 @@ final class Checks {
     /// What cannot be chosen.
     private func off(_ menu: NSMenu) -> [String] {
         menu.update()
-        return menu.items.filter { !$0.isSeparatorItem && !$0.isEnabled }.map(\.title)
+        let items = menu.items.filter { !$0.isSeparatorItem }, off = items.filter { !$0.isEnabled }.map(\.title)
+        // Not even one is right for no menu, so say what could be behind it.
+        if off.count == items.count, off.count > 1 {
+            print("       all are off: finds its own", menu.autoenablesItems, "question", NSApp.modalWindow?.title ?? "none", "active", NSApp.isActive, "hidden", NSApp.isHidden, "policy", NSApp.activationPolicy().rawValue, "launched", NSRunningApplication.current.isFinishedLaunching)
+        }
+        return off
     }
     private func timed<T>(_ what: String, _ run: () -> T) -> T {
         let start = CACurrentMediaTime(), result = run()

@@ -40,7 +40,9 @@ Only then is the quarantine mark removed, which would otherwise make macOS refus
 
 **Swapping** is one step (`renamex_np` with `RENAME_SWAP`): the old and the new app change places, so there is no moment without an app. If the user may not write to the folder, the app asks for an administrator, but only after Relaunch Now, never while quitting.
 
-The checks for all of this, including updates that must be refused, run with `"build/Debug/Kestrel Dev.app/Contents/MacOS/Kestrel Dev" --check-update`.
+**Quitting waits for a task** that writes everything down and puts the new version in place. So nothing may quit the app, or ask a question, from inside a task on the main actor: that task would wait for itself. `outsideOfTasks` is for this. Relaunch Now in 0.5.0 and before got stuck that way, after Check for Updates.
+
+The checks for all of this, including updates that must be refused and another copy of the app where Relaunch Now is clicked, run with `"build/Debug/Kestrel Dev.app/Contents/MacOS/Kestrel Dev" --check-update`.
 
 **Why not Sparkle?** It is good, but it is a framework with helper apps and its own windows. This is one file and uses only what macOS has.
 

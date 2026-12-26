@@ -33,7 +33,7 @@ final class Updater {
     /// One per window, by window id.
     var onChange: [Int64: () -> Void] = [:]
     private var timer: Timer?
-    private var isLooking = false
+    private var looking: Task<Void, any Error>?
 
     /// Nothing for apps without a feed, such as those built for trying things out.
     convenience init?() {
@@ -60,11 +60,16 @@ final class Updater {
         if Settings.updatesAutomatically { Task { try? await look() } }
     }
 
-    /// Gets a newer version ready if there is one.
+    /// Gets a newer version ready if there is one. Who asks while it is already being fetched waits for that one.
     func look() async throws {
-        guard !isLooking else { return }
-        isLooking = true
-        defer { isLooking = false }
+        let task = looking ?? Task {
+            defer { looking = nil }
+            try await fetchNewer()
+        }
+        looking = task
+        try await task.value
+    }
+    private func fetchNewer() async throws {
         let manifest = try await fetch("update.json"), signature = try await fetch("update.json.sig")
         guard key.isValidSignature(signature, for: manifest) else { throw Problem.signature }
         let release = try JSONDecoder().decode(Release.self, from: manifest)
