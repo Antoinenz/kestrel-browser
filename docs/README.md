@@ -19,6 +19,7 @@ Start with [spike-results.md](spike-results.md) for what is known to work, and [
 | [12-implementation-plan.md](12-implementation-plan.md) | Build-vs-fork decision, package layout, tab lifecycle, milestones, owner decisions |
 | [13-helium-features.md](13-helium-features.md) | What Helium has, and what Kestrel does with each feature |
 | [14-releases.md](14-releases.md) | Version numbers, how a release is made, how the app updates itself |
+| [15-sync.md](15-sync.md) | Sync between devices through a server that cannot read anything, and feedback |
 | [spike-results.md](spike-results.md) | What was measured on a real Mac |
 
 ## Why this exists
