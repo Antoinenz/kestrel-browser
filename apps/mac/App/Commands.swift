@@ -71,8 +71,19 @@ extension NSMenu {
         self.init()
         self.items = items
     }
+    /// macOS adds Siri, Writing Tools, AutoFill and services to some menus when they open.
+    func leaveOutSystemItems() {
+        allowsContextMenuPlugIns = false
+        automaticallyInsertsWritingToolsItems = false
+    }
 }
 extension NSMenuItem {
+    /// Gives it a picture that tells it from others, such as the icon of a site. macOS 27 leaves out all pictures in
+    /// menus except these.
+    func show(_ picture: NSImage?) {
+        image = picture
+        if #available(macOS 27, *) { preferredImageVisibility = .visible }
+    }
     /// An item that opens another menu.
     static func holder(_ title: String, _ symbol: String, _ menu: NSMenu) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")

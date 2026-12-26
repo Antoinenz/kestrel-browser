@@ -1,22 +1,21 @@
 import AppKit
 
 extension AddressField {
-    /// The system's own menu for text, with what a browser adds to it. The clipboard is only read now.
+    /// Only what is of use for an address. The system's own menu for text also has Siri, a search in Safari and spelling.
+    /// The clipboard is only read now.
     @objc(textView:menu:forEvent:atIndex:)
     func textView(_ view: NSTextView, menu: NSMenu, for event: NSEvent, at index: Int) -> NSMenu? {
-        arrange(menu)
-        return menu
-    }
-
-    private func arrange(_ menu: NSMenu) {
-        // After Paste, and after the group it is in.
-        let paste = menu.items.firstIndex { $0.action == #selector(NSText.paste(_:)) }.map { $0 + 1 } ?? menu.items.count
-        let end = menu.items[paste...].firstIndex(where: \.isSeparatorItem) ?? menu.items.count
         let whole = NSMenuItem(title: String(localized: "Always Show Full Addresses"), action: #selector(AppDelegate.toggleWholeAddress), keyEquivalent: "")
         whole.target = NSApp.delegate
-        menu.insertItem(whole, at: end)
-        menu.insertItem(.separator(), at: end)
-        if let item = pasteAndGo() { menu.insertItem(item, at: paste) }
+        func item(_ title: String, _ action: Selector) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = view
+            return item
+        }
+        let menu = NSMenu([item(String(localized: "Cut"), #selector(NSText.cut)), item(String(localized: "Copy"), #selector(NSText.copy(_:))), item(String(localized: "Paste"), #selector(NSText.paste))]
+            + [pasteAndGo()].compactMap(\.self) + [item(String(localized: "Delete"), #selector(NSText.delete)), .separator(), item(String(localized: "Select All"), #selector(NSText.selectAll)), .separator(), whole])
+        menu.leaveOutSystemItems()
+        return menu
     }
 
     private func pasteAndGo() -> NSMenuItem? {
