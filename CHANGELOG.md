@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0
+
+- The address field works as in Helium: short, with only the site bright. The first click selects it, and a click into it shows all of it
+- A choice of search engines under Settings > Search: DuckDuckGo, Google, Bing, Brave, Ecosia, Kagi, Qwant, Startpage, or one of your own
+- Hold ⌘Q to quit, so that nothing closes when you meant ⌘W. Settings > General turns this off
+- Profiles have a photo. The first one starts with that of your Mac account; Settings > Profiles changes it. The profile menu shows the photos and what is open in each profile
+- The extensions menu has a pin and a gear for each extension
+- Right-click the button of an extension to restart it, for when it hangs. It keeps its settings
+- A slimmer scrollbar that ends where the page's corners begin
+- The preview of a link lies in the corner of the page, and gets out of the way of a link that is there
+- Settings > Appearance turns off the preview of links and the line around the page
+- The menu of the address field is short, without Siri and the search in Safari
+- Sites have their icons in menus again. macOS 27 had hidden them
+- The new tab button stays in place when the tabs fill the window
+
 ## 0.5.1
 
 - Fixes Relaunch Now after looking for updates, which got stuck instead of updating. **Coming from 0.5.0 or older, quit the browser once with ⌘Q instead**: that installs the update
