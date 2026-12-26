@@ -38,11 +38,13 @@ pub struct Profile {
     pub name: String,
     /// The identifier of its `WKWebsiteDataStore`.
     pub data: String,
+    /// A name the app knows. Empty until one is chosen.
+    pub color: String,
 }
 
 impl From<store::Profile> for Profile {
     fn from(p: store::Profile) -> Self {
-        Self { id: p.id, name: p.name, data: p.data }
+        Self { id: p.id, name: p.name, data: p.data, color: p.color }
     }
 }
 
@@ -85,8 +87,26 @@ impl Storage {
         Ok(self.reader().profiles()?.into_iter().map(Into::into).collect())
     }
 
-    pub fn add_profile(&self, name: &str, data: &str) -> Result<Profile, StorageError> {
-        Ok(self.reader().add_profile(name, data)?.into())
+    pub fn add_profile(&self, name: &str, data: &str, color: &str) -> Result<Profile, StorageError> {
+        Ok(self.reader().add_profile(name, data, color)?.into())
+    }
+
+    pub fn change_profile(&self, id: i64, name: String, color: String) {
+        self.disk.run(move |store| store.change_profile(id, &name, &color));
+    }
+
+    /// Deletes its history, bookmarks and windows. Once the web engine has deleted its site data, `forget_profile`
+    /// does the rest. Until then it is one of `removed_profiles`.
+    pub fn remove_profile(&self, id: i64) {
+        self.disk.run(move |store| store.remove_profile(id));
+    }
+
+    pub fn forget_profile(&self, id: i64) {
+        self.disk.run(move |store| store.forget_profile(id));
+    }
+
+    pub fn removed_profiles(&self) -> Result<Vec<Profile>, StorageError> {
+        Ok(self.reader().removed_profiles()?.into_iter().map(Into::into).collect())
     }
 
     /// The address bar, history and bookmarks of a profile. Its stored history arrives a moment later.
@@ -261,7 +281,7 @@ mod tests {
         let path = path.to_str().unwrap();
 
         let storage = Storage::open(path).unwrap();
-        let profile = storage.add_profile("Home", "store").unwrap();
+        let profile = storage.add_profile("Home", "store", "").unwrap();
         let core = storage.core(profile.id);
         core.record_visit("https://a.nz/", "Kite");
         let tab = SavedTab { id: 3, url: "https://a.nz/".into(), title: "Kite".into(), pinned: true, last_seen: 5 };

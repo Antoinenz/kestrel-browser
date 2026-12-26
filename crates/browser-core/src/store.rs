@@ -49,6 +49,10 @@ const STEPS: &[&str] = &[
         PRIMARY KEY (profile, url)
     ) WITHOUT ROWID;
 ",
+    "
+    ALTER TABLE profile ADD COLUMN color TEXT NOT NULL DEFAULT '';
+    ALTER TABLE profile ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +61,8 @@ pub struct Profile {
     pub name: String,
     /// What the web engine calls this profile's cookies and site data. Never changes.
     pub data: String,
+    /// A name the app knows. Empty until one is chosen.
+    pub color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -123,14 +129,50 @@ impl Store {
     // MARK: Profiles
 
     pub fn profiles(&self) -> Result<Vec<Profile>> {
-        let mut query = self.db.prepare("SELECT id, name, data FROM profile ORDER BY id")?;
-        let profiles = query.query_map([], |r| Ok(Profile { id: r.get(0)?, name: r.get(1)?, data: r.get(2)? }))?;
+        self.profiles_where(false)
+    }
+
+    /// Those that are gone for the user, but whose site data the web engine has not let go of yet.
+    pub fn removed_profiles(&self) -> Result<Vec<Profile>> {
+        self.profiles_where(true)
+    }
+
+    fn profiles_where(&self, removed: bool) -> Result<Vec<Profile>> {
+        let mut query = self.db.prepare("SELECT id, name, data, color FROM profile WHERE removed = ? ORDER BY id")?;
+        let profiles = query.query_map([removed], |r| {
+            Ok(Profile { id: r.get(0)?, name: r.get(1)?, data: r.get(2)?, color: r.get(3)? })
+        })?;
         profiles.collect()
     }
 
-    pub fn add_profile(&self, name: &str, data: &str) -> Result<Profile> {
-        self.db.execute("INSERT INTO profile (name, data) VALUES (?, ?)", [name, data])?;
-        Ok(Profile { id: self.db.last_insert_rowid(), name: name.to_owned(), data: data.to_owned() })
+    pub fn add_profile(&self, name: &str, data: &str, color: &str) -> Result<Profile> {
+        self.db.execute("INSERT INTO profile (name, data, color) VALUES (?, ?, ?)", [name, data, color])?;
+        let id = self.db.last_insert_rowid();
+        Ok(Profile { id, name: name.to_owned(), data: data.to_owned(), color: color.to_owned() })
+    }
+
+    pub fn change_profile(&self, id: i64, name: &str, color: &str) -> Result<()> {
+        self.db.execute("UPDATE profile SET name = ?, color = ? WHERE id = ?", params![name, color, id])?;
+        Ok(())
+    }
+
+    /// Deletes its history, bookmarks and windows. The profile itself is only marked, so that the app can delete the
+    /// site data later, also after a restart, and then calls `forget_profile`.
+    pub fn remove_profile(&mut self, id: i64) -> Result<()> {
+        let change = self.db.transaction()?;
+        change.execute("UPDATE profile SET removed = 1 WHERE id = ?", [id])?;
+        for table in ["page", "bookmark", "window"] {
+            change.execute(&format!("DELETE FROM {table} WHERE profile = ?"), [id])?;
+        }
+        change.commit()
+    }
+
+    /// Only for one that was removed.
+    pub fn forget_profile(&mut self, id: i64) -> Result<()> {
+        // Something may have been written since.
+        self.remove_profile(id)?;
+        self.db.execute("DELETE FROM profile WHERE id = ?", [id])?;
+        Ok(())
     }
 
     // MARK: History
@@ -306,10 +348,33 @@ mod tests {
     #[test]
     fn profiles_keep_their_data_apart() {
         let store = Store::in_memory().unwrap();
-        let one = store.add_profile("Home", "a").unwrap();
-        let two = store.add_profile("Home", "b").unwrap();
+        let one = store.add_profile("Home", "a", "").unwrap();
+        let two = store.add_profile("Home", "b", "red").unwrap();
         assert_eq!(store.profiles().unwrap(), [one, two]);
-        assert!(store.add_profile("Work", "a").is_err());
+        assert!(store.add_profile("Work", "a", "").is_err());
+    }
+
+    #[test]
+    fn a_removed_profile_takes_its_things_with_it() {
+        let mut store = Store::in_memory().unwrap();
+        let home = store.add_profile("Home", "a", "").unwrap();
+        let work = store.add_profile("Work", "b", "red").unwrap();
+        store.change_profile(work.id, "Job", "blue").unwrap();
+        for id in [home.id, work.id] {
+            store.visit(id, "https://a.nz/", "", 1).unwrap();
+            store.save_bookmark(id, &Bookmark { url: "b".into(), title: String::new(), added: 1 }).unwrap();
+            store.save_window(&SavedWindow { profile: id, ..window(id, &[id]) }).unwrap();
+        }
+        store.remove_profile(work.id).unwrap();
+        assert_eq!(store.profiles().unwrap(), [home]);
+        let removed = store.removed_profiles().unwrap();
+        assert_eq!((removed[0].name.as_str(), removed[0].color.as_str()), ("Job", "blue"));
+        assert_eq!((store.pages(1).unwrap().len(), store.pages(2).unwrap().len()), (1, 0));
+        assert_eq!((store.bookmarks(1).unwrap().len(), store.bookmarks(2).unwrap().len()), (1, 0));
+        assert_eq!(store.windows().unwrap().iter().map(|w| w.profile).collect::<Vec<_>>(), [1]);
+        store.visit(2, "https://late.nz/", "", 1).unwrap();
+        store.forget_profile(work.id).unwrap();
+        assert!(store.removed_profiles().unwrap().is_empty() && store.pages(2).unwrap().is_empty());
     }
 
     #[test]
