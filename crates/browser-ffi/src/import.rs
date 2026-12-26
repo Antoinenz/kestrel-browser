@@ -1,12 +1,13 @@
 //! Bringing over what another browser has. These calls take a moment, so not from the main thread.
 
-use crate::{Core, KeptPage, now};
+use crate::{Core, KeptPage, in_order, now};
 use browser_core::{
     history::Page,
     import::{self, Error},
+    safari,
     store::Bookmark,
 };
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 /// A profile of another browser.
 #[derive(uniffi::Record)]
@@ -49,6 +50,83 @@ impl From<Error> for ImportError {
     }
 }
 
+/// The tabs of a window, or a tab group if it has a name.
+#[derive(uniffi::Record)]
+pub struct TabGroup {
+    pub name: String,
+    pub tabs: Vec<OtherTab>,
+}
+
+#[derive(uniffi::Record)]
+pub struct OtherTab {
+    pub url: String,
+    pub title: String,
+    pub pinned: bool,
+}
+
+/// The open windows of Safari, then its tab groups. Nothing of private windows.
+#[uniffi::export]
+pub fn safari_tabs(library: &str) -> Result<Vec<TabGroup>, ImportError> {
+    let tab = |t: safari::Tab| OtherTab { url: t.url, title: t.title, pinned: t.pinned };
+    let group = |g: safari::Group| {
+        let tabs = g.tabs.into_iter().filter(|t| import::is_worth_keeping(&t.url)).map(tab).collect();
+        TabGroup { name: g.name, tabs }
+    };
+    Ok(safari::tabs(Path::new(library))?.into_iter().map(group).collect())
+}
+
+/// The icon of a site. Its file has the MD5 of `id` as its name.
+#[derive(uniffi::Record)]
+pub struct SiteIcon {
+    pub host: String,
+    pub id: String,
+}
+
+#[uniffi::export]
+pub fn safari_icons(library: &str) -> Result<Vec<SiteIcon>, ImportError> {
+    Ok(safari::icons(Path::new(library))?.into_iter().map(|(host, id)| SiteIcon { host, id }).collect())
+}
+
+/// Where the files of the icons are.
+#[uniffi::export]
+pub fn safari_icon_folder(library: &str) -> String {
+    safari::icon_folder(Path::new(library)).join("favicons").to_string_lossy().into_owned()
+}
+
+#[derive(uniffi::Record)]
+pub struct SiteCookie {
+    pub domain: String,
+    pub name: String,
+    pub path: String,
+    pub value: String,
+    /// Seconds since 1970.
+    pub expires: i64,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Lax or strict. Nothing if the site asked for neither.
+    pub same_site: Option<String>,
+}
+
+/// What keeps the user signed in to sites. Only for the web engine's own store: never log it or write it down.
+#[uniffi::export]
+pub fn safari_cookies(library: &str) -> Result<Vec<SiteCookie>, ImportError> {
+    let cookie = |c: safari::Cookie| SiteCookie {
+        domain: c.domain,
+        name: c.name,
+        path: c.path,
+        value: c.value,
+        expires: c.expires,
+        secure: c.secure,
+        http_only: c.http_only,
+        same_site: match c.same_site {
+            safari::SameSite::Lax => Some("lax".into()),
+            safari::SameSite::Strict => Some("strict".into()),
+            safari::SameSite::None | safari::SameSite::Open => None,
+        },
+    };
+    Ok(safari::cookies(Path::new(library), now())?.into_iter().map(cookie).collect())
+}
+
 /// The profiles in the folder of a browser that is like Chrome or Firefox.
 #[uniffi::export]
 pub fn other_profiles(root: &str) -> Vec<OtherProfile> {
@@ -77,7 +155,10 @@ impl Core {
 
     /// Those that only the app itself can read.
     pub fn import_bookmarks(&self, bookmarks: Vec<KeptPage>) -> Imported {
-        let bookmarks = bookmarks.into_iter().map(|b| Bookmark { url: b.url, title: b.title, added: b.time }).collect();
+        let bookmarks = bookmarks
+            .into_iter()
+            .map(|b| Bookmark { url: b.url, title: b.title, added: b.time, folder: b.folder })
+            .collect();
         self.import(Vec::new(), bookmarks)
     }
 }
@@ -97,17 +178,28 @@ impl Core {
         }
         drop(history);
         let mut marks = self.marks();
-        let mut known: std::collections::HashSet<_> = marks.iter().map(|b| b.url.clone()).collect();
+        // Older versions left the folders out. Those go into theirs now, instead of being there twice.
+        let on_top: HashSet<_> = bookmarks.iter().filter(|b| b.folder.is_empty()).map(|b| &b.url).collect();
+        let in_folder: HashSet<_> =
+            bookmarks.iter().filter(|b| !b.folder.is_empty()).map(|b| (&b.url, &b.title)).collect();
+        let moved =
+            |b: &Bookmark| b.folder.is_empty() && !on_top.contains(&b.url) && in_folder.contains(&(&b.url, &b.title));
+        let gone: Vec<String> = marks.iter().filter(|b| moved(b)).map(|b| b.url.clone()).collect();
+        marks.retain(|b| !moved(b));
+        let mut known: HashSet<_> = marks.iter().map(|b| (b.url.clone(), b.folder.clone())).collect();
         for mark in &bookmarks {
-            if known.insert(mark.url.clone()) {
+            if known.insert((mark.url.clone(), mark.folder.clone())) {
                 marks.push(mark.clone());
                 new.bookmarks += 1;
             }
         }
-        // The same order as after a restart.
-        marks.sort_by(|a, b| (a.added, &a.url).cmp(&(b.added, &b.url)));
+        new.bookmarks = new.bookmarks.saturating_sub(u32::try_from(gone.len()).unwrap_or(0));
+        in_order(&mut marks);
         drop(marks);
-        self.write(move |store, profile| store.import(profile, &pages, &bookmarks));
+        self.write(move |store, profile| {
+            gone.iter().try_for_each(|url| store.forget_bookmark(profile, url, Some("")))?;
+            store.import(profile, &pages, &bookmarks)
+        });
         new
     }
 }
@@ -116,24 +208,45 @@ impl Core {
 mod tests {
     use super::*;
     use crate::storage::Storage;
+    use std::sync::Arc;
 
     #[test]
     fn what_is_imported_is_there_at_once_and_after_a_restart() {
         let folder = std::env::temp_dir().join(format!("browser-ffi-import-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let (file, html) = (folder.join("browser.db"), folder.join("Bookmarks.html"));
-        std::fs::write(&html, r#"<a href="https://a.nz/" add_date="9">Kite</a><a href="javascript:x">No</a>"#).unwrap();
+        std::fs::write(&html, r#"<dl><a href="https://a.nz/" add_date="9">Kite</a><a href="javascript:x">No</a><h3>Birds</h3><dl><a href="https://b.nz/" add_date="8">Hawk</a></dl></dl>"#).unwrap();
         let storage = Storage::open(file.to_str().unwrap()).unwrap();
         let core = storage.core(1);
+        // As from a version that left the folders out.
+        core.save_bookmark("https://b.nz/", "Hawk");
         let new = core.import_bookmarks_file(html.to_str().unwrap()).unwrap();
         assert_eq!(new, Imported { bookmarks: 1, pages: 0 });
-        let again = vec![KeptPage { url: "https://a.nz/".into(), title: "Other".into(), time: 1 }];
+        let page = |url: &str, title: &str, folder: &str| KeptPage {
+            url: url.into(),
+            title: title.into(),
+            time: 1,
+            folder: folder.into(),
+        };
+        let again = vec![page("https://a.nz/", "Other", ""), page("https://b.nz/", "Hawk", "Birds")];
         assert_eq!(core.import_bookmarks(again).bookmarks, 0);
         assert_eq!(core.suggest("kite", 5).len(), 1);
         storage.flush();
         assert_eq!(storage.take_error(), None);
         let marks = Storage::open(file.to_str().unwrap()).unwrap().core(1).bookmarks();
-        assert_eq!((marks.len(), marks[0].title.as_str(), marks[0].time), (1, "Kite", 9));
+        let brief: Vec<_> = marks.iter().map(|b| (&b.title[..], b.time, &b.folder[..])).collect();
+        assert_eq!(brief, [("Hawk", 8, "Birds"), ("Kite", 9, "")]);
+        let hawk = core.bookmarks().remove(0);
+        core.change_bookmark(hawk, "Falcon", "Birds\nLarge");
+        core.save_bookmark("https://b.nz/", "Top");
+        storage.flush();
+        for core in [Arc::clone(&core), Storage::open(file.to_str().unwrap()).unwrap().core(1)] {
+            let brief: Vec<_> = core.bookmarks().iter().map(|b| (b.title.clone(), b.folder.clone())).collect();
+            let expected = [("Falcon", "Birds\nLarge"), ("Kite", ""), ("Top", "")];
+            assert_eq!(brief, expected.map(|(title, folder)| (title.to_owned(), folder.to_owned())));
+        }
+        core.forget_bookmark("https://b.nz/", None);
+        assert!(!core.is_bookmarked("https://b.nz/"));
         assert!(core.import_profile("/nowhere", true, true).is_err());
         drop((core, storage));
         std::fs::remove_dir_all(&folder).unwrap();

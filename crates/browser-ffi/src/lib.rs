@@ -63,6 +63,15 @@ pub struct KeptPage {
     pub title: String,
     /// When it was last visited, or bookmarked. Seconds since 1970.
     pub time: i64,
+    /// The names of the folders a bookmark is in, one per line, the outermost first. Empty if it is in none.
+    #[uniffi(default = "")]
+    pub folder: String,
+}
+
+impl From<&Bookmark> for KeptPage {
+    fn from(b: &Bookmark) -> Self {
+        Self { url: b.url.clone(), title: b.title.clone(), time: b.added, folder: b.folder.clone() }
+    }
 }
 
 /// How short of memory the system says it is.
@@ -175,7 +184,7 @@ impl Core {
         self.history()
             .recent(text, limit as usize)
             .into_iter()
-            .map(|p| KeptPage { url: p.url, title: p.title, time: p.last_visit })
+            .map(|p| KeptPage { url: p.url, title: p.title, time: p.last_visit, folder: String::new() })
             .collect()
     }
 
@@ -191,33 +200,33 @@ impl Core {
         self.write(move |store, profile| store.forget_pages(profile, start, i64::MAX).map(drop));
     }
 
-    /// The oldest first.
+    /// The oldest first. A page can be in several folders.
     pub fn bookmarks(&self) -> Vec<KeptPage> {
-        self.marks().iter().map(|b| KeptPage { url: b.url.clone(), title: b.title.clone(), time: b.added }).collect()
+        self.marks().iter().map(Into::into).collect()
     }
 
     pub fn is_bookmarked(&self, url: &str) -> bool {
         self.marks().iter().any(|b| b.url == url)
     }
 
-    /// Adds a bookmark, or gives the one there is this title.
+    /// Adds a bookmark that is in no folder.
     pub fn save_bookmark(&self, url: &str, title: &str) {
-        let mut new = Bookmark { url: url.to_owned(), title: title.to_owned(), added: now() };
-        let mut marks = self.marks();
-        if let Some(old) = marks.iter_mut().find(|b| b.url == url) {
-            new.added = old.added;
-            *old = new.clone();
-        } else {
-            marks.push(new.clone());
-        }
-        drop(marks);
-        self.write(move |store, profile| store.save_bookmark(profile, &new));
+        self.keep(Bookmark { url: url.to_owned(), title: title.to_owned(), added: now(), folder: String::new() });
     }
 
-    pub fn forget_bookmark(&self, url: &str) {
-        self.marks().retain(|b| b.url != url);
+    /// Gives the bookmark in this folder another title, or puts it in another folder.
+    pub fn change_bookmark(&self, page: KeptPage, title: &str, folder: &str) {
+        if folder != page.folder {
+            self.forget_bookmark(&page.url, Some(page.folder));
+        }
+        self.keep(Bookmark { url: page.url, title: title.to_owned(), added: page.time, folder: folder.to_owned() });
+    }
+
+    /// Only the one in this folder, or every one of this page.
+    pub fn forget_bookmark(&self, url: &str, folder: Option<String>) {
+        self.marks().retain(|b| b.url != url || folder.as_ref().is_some_and(|f| *f != b.folder));
         let url = url.to_owned();
-        self.write(move |store, profile| store.forget_bookmark(profile, &url));
+        self.write(move |store, profile| store.forget_bookmark(profile, &url, folder.as_deref()));
     }
 
     /// Where these words are searched for, even if they look like an address or have a bang.
@@ -272,6 +281,20 @@ impl Core {
         }
     }
 
+    /// Puts it among the bookmarks, or gives the one in the same folder its title.
+    fn keep(&self, mut new: Bookmark) {
+        let mut marks = self.marks();
+        if let Some(old) = marks.iter_mut().find(|b| b.url == new.url && b.folder == new.folder) {
+            new.added = old.added;
+            *old = new.clone();
+        } else {
+            marks.push(new.clone());
+            in_order(&mut marks);
+        }
+        drop(marks);
+        self.write(move |store, profile| store.save_bookmark(profile, &new));
+    }
+
     fn marks(&self) -> MutexGuard<'_, Vec<Bookmark>> {
         self.bookmarks.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -283,6 +306,11 @@ impl Core {
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The same order as after a restart.
+fn in_order(marks: &mut [Bookmark]) {
+    marks.sort_by(|a, b| (a.added, &a.url, &a.folder).cmp(&(b.added, &b.url, &b.folder)));
 }
 
 #[cfg(test)]
@@ -317,7 +345,7 @@ mod tests {
         assert_eq!(found, ["https://b.nz/kite", "https://a.nz/kite"]);
         assert_eq!(core.complete("a.n").map(|c| (c.text, c.url)), Some(("a.nz".into(), "https://a.nz/".into())));
         core.save_bookmark("https://a.nz/kite", "Renamed");
-        core.forget_bookmark("https://b.nz/kite");
+        core.forget_bookmark("https://b.nz/kite", None);
         assert_eq!((core.bookmarks().len(), core.bookmarks()[0].title.as_str()), (1, "Renamed"));
         core.forget_pages_since(0);
         assert!(core.recent_pages("", 5).is_empty() && core.is_bookmarked("https://a.nz/kite"));

@@ -6,6 +6,7 @@ pub mod disk;
 pub mod history;
 pub mod import;
 pub mod omnibox;
+pub mod safari;
 pub mod search;
 pub mod sleep;
 pub mod store;

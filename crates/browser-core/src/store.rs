@@ -53,6 +53,19 @@ const STEPS: &[&str] = &[
     ALTER TABLE profile ADD COLUMN color TEXT NOT NULL DEFAULT '';
     ALTER TABLE profile ADD COLUMN removed INTEGER NOT NULL DEFAULT 0;
 ",
+    "
+    ALTER TABLE bookmark RENAME TO flat_bookmark;
+    CREATE TABLE bookmark (
+        profile INTEGER NOT NULL,
+        folder TEXT NOT NULL,
+        url TEXT NOT NULL,
+        title TEXT NOT NULL,
+        added INTEGER NOT NULL,
+        PRIMARY KEY (profile, folder, url)
+    ) WITHOUT ROWID;
+    INSERT INTO bookmark SELECT profile, '', url, title, added FROM flat_bookmark;
+    DROP TABLE flat_bookmark;
+",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +84,8 @@ pub struct Bookmark {
     pub title: String,
     /// Seconds since 1970.
     pub added: i64,
+    /// The names of the folders it is in, one per line, the outermost first. Empty if it is in none.
+    pub folder: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,25 +228,31 @@ impl Store {
 
     /// The oldest first.
     pub fn bookmarks(&self, profile: i64) -> Result<Vec<Bookmark>> {
-        let mut query =
-            self.db.prepare("SELECT url, title, added FROM bookmark WHERE profile = ? ORDER BY added, url")?;
-        let bookmarks =
-            query.query_map([profile], |r| Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added: r.get(2)? }))?;
+        let mut query = self
+            .db
+            .prepare("SELECT url, title, added, folder FROM bookmark WHERE profile = ? ORDER BY added, url, folder")?;
+        let bookmarks = query.query_map([profile], |r| {
+            Ok(Bookmark { url: r.get(0)?, title: r.get(1)?, added: r.get(2)?, folder: r.get(3)? })
+        })?;
         bookmarks.collect()
     }
 
-    /// Adds it, or gives the one there is this title.
+    /// Adds it, or gives the one in this folder this title.
     pub fn save_bookmark(&self, profile: i64, bookmark: &Bookmark) -> Result<()> {
         self.db.execute(
-            "INSERT INTO bookmark (profile, url, title, added) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO bookmark (profile, url, title, added, folder) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT DO UPDATE SET title = ?3",
-            params![profile, bookmark.url, bookmark.title, bookmark.added],
+            params![profile, bookmark.url, bookmark.title, bookmark.added, bookmark.folder],
         )?;
         Ok(())
     }
 
-    pub fn forget_bookmark(&self, profile: i64, url: &str) -> Result<()> {
-        self.db.execute("DELETE FROM bookmark WHERE profile = ? AND url = ?", params![profile, url])?;
+    /// In one folder, or in all of them.
+    pub fn forget_bookmark(&self, profile: i64, url: &str, folder: Option<&str>) -> Result<()> {
+        self.db.execute(
+            "DELETE FROM bookmark WHERE profile = ?1 AND url = ?2 AND folder = coalesce(?3, folder)",
+            params![profile, url, folder],
+        )?;
         Ok(())
     }
 
@@ -246,10 +267,11 @@ impl Store {
             for page in pages {
                 add.execute(params![profile, page.url, page.title, page.visits, page.last_visit])?;
             }
-            let mut add =
-                change.prepare("INSERT OR IGNORE INTO bookmark (profile, url, title, added) VALUES (?, ?, ?, ?)")?;
+            let mut add = change.prepare(
+                "INSERT OR IGNORE INTO bookmark (profile, url, title, added, folder) VALUES (?, ?, ?, ?, ?)",
+            )?;
             for mark in bookmarks {
-                add.execute(params![profile, mark.url, mark.title, mark.added])?;
+                add.execute(params![profile, mark.url, mark.title, mark.added, mark.folder])?;
             }
         }
         change.commit()
@@ -382,7 +404,9 @@ mod tests {
         store.change_profile(work.id, "Job", "blue").unwrap();
         for id in [home.id, work.id] {
             store.visit(id, "https://a.nz/", "", 1).unwrap();
-            store.save_bookmark(id, &Bookmark { url: "b".into(), title: String::new(), added: 1 }).unwrap();
+            store
+                .save_bookmark(id, &Bookmark { url: "b".into(), title: String::new(), added: 1, folder: String::new() })
+                .unwrap();
             store.save_window(&SavedWindow { profile: id, ..window(id, &[id]) }).unwrap();
         }
         store.remove_profile(work.id).unwrap();
@@ -401,14 +425,20 @@ mod tests {
     fn importing_keeps_what_is_there() {
         let mut store = Store::in_memory().unwrap();
         store.visit(1, "a", "", 50).unwrap();
-        store.save_bookmark(1, &Bookmark { url: "a".into(), title: "Mine".into(), added: 5 }).unwrap();
+        store
+            .save_bookmark(1, &Bookmark { url: "a".into(), title: "Mine".into(), added: 5, folder: String::new() })
+            .unwrap();
         let page = |url: &str| Page { url: url.into(), title: "T".into(), visits: 3, last_visit: 40 };
-        let mark = |url: &str| Bookmark { url: url.into(), title: "Theirs".into(), added: 1 };
+        let mark =
+            |url: &str| Bookmark { url: url.into(), title: "Theirs".into(), added: 1, folder: "Birds\nKites".into() };
         for _ in 0..2 {
             store.import(1, &[page("a"), page("b")], &[mark("a"), mark("b")]).unwrap();
         }
         assert_eq!(store.pages(1).unwrap(), [Page { last_visit: 50, ..page("a") }, page("b")]);
-        assert_eq!(store.bookmarks(1).unwrap().iter().map(|b| &b.title[..]).collect::<Vec<_>>(), ["Theirs", "Mine"]);
+        assert_eq!(
+            store.bookmarks(1).unwrap().iter().map(|b| &b.title[..]).collect::<Vec<_>>(),
+            ["Theirs", "Theirs", "Mine"]
+        );
         assert!(store.pages(2).unwrap().is_empty());
     }
 
@@ -427,7 +457,12 @@ mod tests {
     #[test]
     fn bookmarks_keep_their_order_when_renamed() {
         let store = Store::in_memory().unwrap();
-        let bookmark = |url: &str, title: &str, added| Bookmark { url: url.to_owned(), title: title.to_owned(), added };
+        let bookmark = |url: &str, title: &str, added| Bookmark {
+            url: url.to_owned(),
+            title: title.to_owned(),
+            added,
+            folder: String::new(),
+        };
         for (profile, one) in [
             (1, bookmark("b", "B", 1)),
             (1, bookmark("a", "A", 2)),
@@ -437,8 +472,12 @@ mod tests {
             store.save_bookmark(profile, &one).unwrap();
         }
         assert_eq!(store.bookmarks(1).unwrap(), [bookmark("b", "New", 1), bookmark("a", "A", 2)]);
-        store.forget_bookmark(1, "a").unwrap();
+        store.forget_bookmark(1, "a", None).unwrap();
         assert_eq!((store.bookmarks(1).unwrap().len(), store.bookmarks(2).unwrap().len()), (1, 1));
+        // The same page can be in several folders.
+        store.save_bookmark(1, &Bookmark { folder: "Birds".into(), ..bookmark("b", "B", 5) }).unwrap();
+        store.forget_bookmark(1, "b", Some("")).unwrap();
+        assert_eq!(store.bookmarks(1).unwrap()[0].folder, "Birds");
     }
 
     #[test]
