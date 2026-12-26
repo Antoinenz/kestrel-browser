@@ -245,7 +245,9 @@ impl Core {
 
     /// Adds a bookmark that is in no folder.
     pub fn save_bookmark(&self, url: &str, title: &str) {
-        self.keep(Bookmark { url: url.to_owned(), title: title.to_owned(), added: now(), folder: String::new() });
+        // Several can come in the same second, and stay in their order.
+        let added = self.marks().last().map_or(0, |b| b.added + 1).max(now());
+        self.keep(Bookmark { url: url.to_owned(), title: title.to_owned(), added, folder: String::new() });
     }
 
     /// Gives the bookmark in this folder another title, or puts it in another folder.
