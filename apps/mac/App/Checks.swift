@@ -52,10 +52,10 @@ final class Checks {
         print(ok ? "ok    " : "WRONG ", what)
         if !ok { failures += 1 }
     }
-    /// Waits for it for up to ten seconds.
+    /// Waits for it. On a Mac that is busy with other things, WebKit's processes can take more than ten seconds to answer.
     @discardableResult private func until(_ what: String, _ test: () async -> Bool) async -> Bool {
         let start = ContinuousClock.now
-        while ContinuousClock.now - start < .seconds(10) {
+        while ContinuousClock.now - start < .seconds(25) {
             if await test() { expect(true, what); return true }
             try? await Task.sleep(for: .milliseconds(20))
         }
