@@ -32,7 +32,8 @@
 | Copy URL from the tab menu and with a shortcut; close tabs to the left; mute | Same | 1 |
 | Pinned tabs that are the same in every window, survive closing, and remember their home address; links to other sites open outside the pin | Same | 2 |
 | Tabs slide when they open, close and move | Done 2026-12-26, without ever holding up a key press ([02](02-instant-new-tab.md)). A ring turns in a tab while its page loads | 1 |
-| Tab groups | Already an idea | 3 |
+| Pointing at a tab shows its name and address, and its memory | Done 2026-12-26 (`TabCard.swift`): name, address, whether it sleeps, loads or plays sound, memory, and how much of one processor core it keeps busy. The first one takes 0.45 s, the next ones none. Pages of one site often share a process, and then the numbers are for all of them, which the card says | 1 |
+| Tab groups | Already an idea. Safari's become bookmark folders until then | 3 |
 | Split view: two pages side by side, shown as two half-width tabs | Wanted, low priority. Tear-off covers it until then | after 3 |
 
 ## Address bar and search
@@ -40,7 +41,8 @@
 | Helium | Kestrel | When |
 | --- | --- | --- |
 | 13,000+ `!bangs` resolved on the device, so `!w kestrel` goes straight to Wikipedia | Same, in the Rust core (`bangs.rs`), tried in the spike's address bar: 13,629 triggers from [Kagi's open list](https://github.com/kagisearch/bangs) (MIT), refreshed by hand with `scripts/refresh-bangs.sh`. A bang we do not know goes to DuckDuckGo, which knows its own | 1 |
-| Few, clean suggestions; history, bookmarks and search suggestions can each be turned off | Done, with history and bookmarks as one choice | 1 |
+| Few, clean suggestions; history, bookmarks and search suggestions can each be turned off | Done, with history and bookmarks as one choice. Sites that are visited often complete themselves in the field, and tabs that are open are offered too, as in Safari | 1 |
+| The list is one piece with the address bar | Done 2026-12-26: it begins behind the field, in the same colour | 1 |
 | Search suggestions off in private windows | Same | 1 |
 
 ## Privacy
@@ -61,10 +63,20 @@
 | --- | --- | --- |
 | Custom keyboard shortcuts | Same. The new tab shortcut is a setting from the start | 2 |
 | All Chrome extensions | Those made for Safari, done 2026-12-26. Many of Chrome's could work too, not all ([05](05-extensions-and-blocking.md#chrome-extensions-later)) | 2, Chrome's later |
-| Import from other browsers, with a first-launch setup | Done 2026-12-26 for bookmarks and history, without the first-launch setup: Chrome, Helium, Arc, Brave, Edge, Vivaldi, Opera, Chromium, Firefox, Zen, Safari, and bookmark files. macOS lets apps read Safari's only with Full Disk Access. Not yet: bookmark folders, which become one list | 2 |
+| Import from other browsers, with a first-launch setup | Done 2026-12-26 for bookmarks with their folders and history, without the first-launch setup: Chrome, Helium, Arc, Brave, Edge, Vivaldi, Opera, Chromium, Firefox, Zen, Safari, and bookmark files. From Safari also open tabs, tab groups, the icons of sites and cookies ([below](#from-safari)) | 2 |
 | No password manager | Same: Proton Pass | n/a |
 | Automatic updates (Sparkle) | Done, with a small updater of our own ([14](14-releases.md)) | 1 |
 | Widevine on request | WebKit uses Apple's FairPlay instead; Spike 7 tests which services play | n/a |
+
+## From Safari
+
+The owner's own browser until now, so more comes over than from the others (`safari.rs`, `ImportWindow.swift`).
+
+- macOS lets an app read Safari's files only with **Full Disk Access**, and only from the next start of the app on. The import window says so and opens the right page of System Settings.
+- **Open tabs** arrive asleep, so hundreds cost nothing. **Tab groups** become bookmark folders under "Tab Groups". Tabs of private windows are never read.
+- **Cookies** keep the user signed in at most sites. Not where a site also keeps something in its own storage, or ties the session to the browser.
+- **Not brought over:** passwords (the owner uses Proton Pass), what sites stored, extensions with their settings, and the history of Safari's other profiles.
+- Importing twice doubles nothing. Bookmarks that an older version brought over without folders move into them.
 
 ## Measured from the pictures
 

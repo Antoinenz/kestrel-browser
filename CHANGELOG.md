@@ -2,12 +2,19 @@
 
 ## Unreleased
 
+- Coming from Safari: the import now also brings open tabs, tab groups, the icons of sites, and cookies, so you stay signed in. Choose what to bring under File > Import from Another Browser
+- Bookmark folders, in the menus and in the bookmarks window. Imported bookmarks keep theirs
+- The address field completes sites you know, shows their icons, and finds tabs that are open. Its list is one piece with the field
+- Rest the pointer on a tab to see its name, its address, and how much memory and processor time it uses
 - New tabs show the sites you visit often, your first bookmarks and the tabs you closed last. Right-click a site to remove it, or turn this off under Settings > Appearance
 - Opening a tab is much faster when there are hundreds
 - Tabs slide when they open, close and move, and typing never waits for it. Not with Reduce Motion
 - A turning ring in the tab and a thin line above the page show that a page loads
 - Tabs are grey while another window is in front
+- Clicking the button of an extension again closes its popup
 - Fixes tabs that stayed highlighted after opening many with the plus button
+- Fixes imported tabs that stayed blank
+- The page's corners fit those of the window
 
 ## 0.3.0
 

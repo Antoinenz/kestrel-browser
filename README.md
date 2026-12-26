@@ -24,7 +24,7 @@ Kestrel is new and changes quickly. The name may change too.
 - Tabs at the top or at the side.
 - Pinned tabs, find in page, zoom, downloads.
 - Extensions made for Safari, such as Proton Pass and uBlock Origin Lite.
-- Bookmarks, and a history you can search and delete. Both can come from the browser you use now.
+- Bookmarks, and a history you can search and delete. Both can come from the browser you use now, and from Safari your open tabs and logins too.
 - Profiles, such as one for work, each with its own windows, logins and extensions.
 - It updates itself.
 
