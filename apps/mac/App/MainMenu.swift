@@ -82,6 +82,8 @@ enum MainMenu {
             .separator(),
             Command.sleepTab.item, Command.sleepOthers.item,
             .separator(),
+            item(String(localized: "Show Tabs at the Side"), #selector(AppDelegate.toggleSideTabs)),
+            .separator(),
         ] + numbers)
         let window = menu(String(localized: "Window"), [
             item(String(localized: "Minimize"), #selector(NSWindow.performMiniaturize(_:)), "m"),

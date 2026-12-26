@@ -8,7 +8,7 @@ enum Settings {
     static func start() {
         UserDefaults.standard.register(defaults: [
             "restoresTabs": true, "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
-            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "look": Look.system.rawValue,
+            "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
         ])
         dress()
     }
@@ -31,6 +31,14 @@ enum Settings {
     static var showsStar: Bool { flag("showsStar") }
     static var showsExtensions: Bool { flag("showsExtensions") }
     static var showsProfile: Bool { flag("showsProfile") }
+    static var hasTabsAtSide: Bool {
+        get { flag("tabsAtSide") }
+        set { UserDefaults.standard.set(newValue, forKey: "tabsAtSide") }
+    }
+    static var sideWidth: CGFloat {
+        get { UserDefaults.standard.double(forKey: "sideWidth") }
+        set { UserDefaults.standard.set(newValue, forKey: "sideWidth") }
+    }
     static var downloads: URL {
         UserDefaults.standard.string(forKey: "downloads").map { URL(filePath: $0, directoryHint: .isDirectory) }
             ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]

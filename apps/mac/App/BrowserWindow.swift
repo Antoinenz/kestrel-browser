@@ -19,8 +19,9 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     private(set) var selected: Tab?
     /// Closed tabs, asleep, for opening them again. The core remembers as many.
     private var closed: [UInt64] = []
-    private lazy var strip = TabStrip(browser: self)
+    private(set) lazy var strip = TabStrip(browser: self)
     private lazy var bar = Toolbar(browser: self)
+    var root: RootView? { window.contentView as? RootView }
     private lazy var newTabPage = NewTabPage(isPrivate: profile.id == nil)
     private lazy var message = MessagePage { [weak self] in self?.selected?.reload() }
     private var leaving: [UInt64: Task<Void, Never>] = [:]
@@ -43,6 +44,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         let root = RootView(strip: strip, bar: bar, content: area, find: find, list: omnibox.list)
         root.makeMenu = { [weak self] in self?.menu() ?? NSMenu() }
         window.contentView = root
+        placeTabs()
         window.delegate = self
         omnibox.onGo = { [weak self] url, inNewTab in
             guard let self else { return }
@@ -359,8 +361,12 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     }
     func windowDidResize(_ notification: Notification) { session.remember(window) }
     func windowDidMove(_ notification: Notification) { session.remember(window) }
-    func windowWillEnterFullScreen(_ notification: Notification) { strip.isFullScreen = true }
-    func windowWillExitFullScreen(_ notification: Notification) { strip.isFullScreen = false }
+    func windowWillEnterFullScreen(_ notification: Notification) { fullScreen(true) }
+    func windowWillExitFullScreen(_ notification: Notification) { fullScreen(false) }
+    private func fullScreen(_ isOn: Bool) {
+        strip.isFullScreen = isOn
+        root?.isFullScreen = isOn
+    }
 
     // MARK: Menu actions
 
@@ -403,6 +409,11 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     func followSettings() {
         bar.followSettings()
         omnibox.followSettings()
+        placeTabs()
+    }
+    private func placeTabs() {
+        strip.isAtSide = Settings.hasTabsAtSide
+        root?.side = Settings.hasTabsAtSide ? Settings.sideWidth : nil
     }
 
     @objc func copyLink(_ sender: Any?) { copy(selected?.url) }

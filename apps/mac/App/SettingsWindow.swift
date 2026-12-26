@@ -130,6 +130,7 @@ private struct GeneralPage: View {
 private struct AppearancePage: View {
     let session: Session
     @AppStorage("look") private var look = Settings.Look.system
+    @AppStorage("tabsAtSide") private var tabsAtSide = false
     @AppStorage("showsWholeAddress") private var showsWholeAddress = false
     @AppStorage("showsStar") private var showsStar = true
     @AppStorage("showsExtensions") private var showsExtensions = true
@@ -146,6 +147,13 @@ private struct AppearancePage: View {
                 }
                 .labelsHidden().fixedSize()
             }
+            Choices("Tabs:") {
+                Picker("Tabs:", selection: $tabsAtSide) {
+                    Text("At the top").tag(false)
+                    Text("At the side").tag(true)
+                }
+                .labelsHidden().fixedSize()
+            }
             Divider()
             Choices("Address:") {
                 Toggle("Show the whole address", isOn: $showsWholeAddress)
@@ -158,7 +166,7 @@ private struct AppearancePage: View {
                 Toggle("Profile", isOn: $showsProfile)
             }
         }
-        .onChange(of: [showsWholeAddress, showsStar, showsExtensions, showsProfile]) { session.followSettings() }
+        .onChange(of: [tabsAtSide, showsWholeAddress, showsStar, showsExtensions, showsProfile]) { session.followSettings() }
         .onChange(of: look) { Settings.dress() }
     }
 }

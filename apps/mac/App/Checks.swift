@@ -26,6 +26,7 @@ final class Checks {
             case "--check-installed": await checks.installedExtensions()
             case "--check-profiles": await checks.profiles()
             case "--check-import": await checks.importing()
+            case "--check-side": await checks.tabsAtTheSide()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -540,6 +541,72 @@ final class Checks {
         await until("a sleeping page loads") { page?.url != nil && page?.isLoading == false }
         tab.cancelWake()
         await until("closed before it was shown, it is let go") { page == nil }
+    }
+
+    // MARK: Tabs at the side
+
+    private func tabsAtTheSide() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Only for this run. Nothing is written.
+        func set(_ isAtSide: Bool, _ width: Double = 200) {
+            UserDefaults.standard.register(defaults: ["tabsAtSide": isAtSide, "sideWidth": width])
+            session.followSettings()
+            session.windows.forEach { $0.window.contentView!.layoutSubtreeIfNeeded() }
+        }
+        let window = session.newWindow(), root = window.root!, strip = window.strip
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        window.go(to: site.appending(path: "article"))
+        for path in ["other", "article", "other", "app"] { window.open(URLRequest(url: site.appending(path: path)), from: nil, select: false) }
+        await until("pages load") { window.tabs.allSatisfy { !$0.isLoading && $0.url != nil } }
+        window.pin(window.tabs[4], true)
+        window.pin(window.tabs[4], true)
+        root.layoutSubtreeIfNeeded()
+        let onTop = window.area.frame
+        func item(_ tab: Tab) -> NSRect {
+            func find(_ view: NSView) -> TabItem? { (view as? TabItem)?.tab === tab ? view as? TabItem : view.subviews.lazy.compactMap(find).first }
+            return find(strip).map { $0.convert($0.bounds, to: strip) } ?? .zero
+        }
+        func isTidy(_ width: CGFloat) -> Bool {
+            let frames = window.tabs.map(item)
+            return window.area.frame.minX == Look.gap + width + Look.gap && window.area.frame.minY == 34 && strip.frame.width == width
+                && zip(frames, frames.dropFirst()).allSatisfy { !$0.intersects($1) && ($1.minY > $0.minY || $1.minX > $0.minX) }
+        }
+        set(true)
+        expect(isTidy(200), "the tabs are a list at the side \(window.tabs.map(item))")
+        expect(item(window.tabs[0]).minY == item(window.tabs[1]).minY && item(window.tabs[2]).height == 30, "the pinned ones are tiles above it")
+        await picture(window, "60-side")
+
+        // Moving one by hand
+        let moved = window.tabs[2], from = item(moved)
+        let press = NSEvent.mouseEvent(with: .leftMouseDown, location: strip.convert(NSPoint(x: from.midX, y: from.midY), to: nil), modifierFlags: [], timestamp: 0, windowNumber: window.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        strip.press(moved, press)
+        strip.pull(to: NSPoint(x: from.midX, y: from.midY + 70))
+        root.layoutSubtreeIfNeeded()
+        expect(window.tabs[4] === moved && item(moved).minY == from.minY + 64, "a tab can be moved down the list \(item(moved)) \(from)")
+        strip.pull(to: NSPoint(x: from.midX, y: -50))
+        expect(window.tabs[2] === moved, "but not among the pinned ones")
+        strip.release()
+        root.layoutSubtreeIfNeeded()
+        expect(item(moved) == from, "and lands in its place")
+
+        // More than fit
+        for _ in 0..<30 { window.newTab(nil) }
+        root.layoutSubtreeIfNeeded()
+        let last = item(window.selected!)
+        expect(last.maxY <= strip.bounds.height && last.minY > strip.bounds.height - 80, "a long list scrolls to the tab that is used \(last) of \(strip.bounds.height)")
+        window.select(window.tabs[2])
+        root.layoutSubtreeIfNeeded()
+        expect(item(window.tabs[2]).minY == from.minY, "and back up")
+        expect(item(window.tabs[0]).minY == 0, "while the pinned ones stay")
+        window.select(window.tabs[20])
+        await picture(window, "61-many")
+        set(true, TabStrip.narrow)
+        expect(isTidy(TabStrip.narrow), "narrow, it shows only icons")
+        await picture(window, "62-narrow")
+        set(false)
+        expect(window.area.frame == onTop, "the tabs go back to the top")
+        await picture(window, "63-top")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
     }
 
     // MARK: Importing

@@ -148,7 +148,9 @@ final class Toolbar: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() { box.layer?.backgroundColor = Look.fill.cgColor }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
+    }
 
     override func layout() {
         super.layout()
@@ -175,7 +177,7 @@ final class Toolbar: NSView {
         box.lay(label, from + 2, 0, label.width, row)
         box.lay(omnibox.field, from + label.width, ((row - h) / 2).rounded(), to - from - label.width, h)
         // The suggestions hang below the address, over the page.
-        omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: Look.header - 1, width: box.frame.width, height: omnibox.list.frame.height)
+        omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: frame.maxY + Look.gap - 1, width: box.frame.width, height: omnibox.list.frame.height)
     }
 }
 

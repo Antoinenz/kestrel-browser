@@ -151,6 +151,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case #selector(toggleAutomaticUpdates):
             item.state = Settings.updatesAutomatically ? .on : .off
             return updater != nil
+        case #selector(toggleSideTabs):
+            item.state = Settings.hasTabsAtSide ? .on : .off
+            return true
         case #selector(checkForUpdates): return updater != nil
         default: return true
         }
@@ -176,6 +179,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func makeDefault(_ sender: Any?) {
         // macOS asks the user itself. Both kinds of address go together in its question.
         NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "http") { _ in }
+    }
+
+    @objc func toggleSideTabs(_ sender: Any?) {
+        Settings.hasTabsAtSide.toggle()
+        session.followSettings()
     }
 
     // MARK: The other windows
