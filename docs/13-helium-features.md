@@ -29,12 +29,28 @@
 | Open new tabs next to the current one, optional | Same | 1 |
 | Hibernate a tab, or all others, from its menu | "Sleep Tab" and "Sleep Other Tabs", with our snapshots on return ([03](03-tab-sleep-and-snapshots.md)) | 1 |
 | Restored tabs load only when opened | Same; they start as sleeping tabs | 1 |
-| Copy URL from the tab menu and with a shortcut; close tabs to the left; mute | Same | 1 |
+| Copy URL from the tab menu and with a shortcut; close tabs to the left; mute | Done 2026-12-26. Muting a site lasts until the app quits. A speaker in the tab shows sound, and a click mutes it (WebKit's private `_setPageMuted:`; without it there is none of this) | 1 |
+| Move a tab to a new window | Done 2026-12-26, with its web view, so nothing is loaded again and sound goes on | 1 |
 | Pinned tabs that are the same in every window, survive closing, and remember their home address; links to other sites open outside the pin | Same | 2 |
 | Tabs slide when they open, close and move | Done 2026-12-26, without ever holding up a key press ([02](02-instant-new-tab.md)). A ring turns in a tab while its page loads | 1 |
 | Pointing at a tab shows its name and address, and its memory | Done 2026-12-26 (`TabCard.swift`): name, address, whether it sleeps, loads or plays sound, memory, and how much of one processor core it keeps busy. The first one takes 0.45 s, the next ones none. Pages of one site often share a process, and then the numbers are for all of them, which the card says | 1 |
 | Tab groups | Already an idea. Safari's become bookmark folders until then | 3 |
 | Split view: two pages side by side, shown as two half-width tabs | Wanted, low priority. Tear-off covers it until then | after 3 |
+
+## Right clicks
+
+Done 2026-12-26, after the owner's pictures of Helium. Menus are made when they open. `--check-buttons`, `--check-tabs` and `--check-sound` look at them.
+
+| Where | What |
+| --- | --- |
+| Back, forward | The 15 nearest pages and the full history. Also for holding the button 0.35 s. A click never waits for that |
+| Reload | Reload, without the cache, or after deleting this site's copies (`OpenProfile.deleteCopies`; never cookies or storage) |
+| A tab | As in Helium, without split view and groups. At the side, "left" and "right" become "above" and "below" |
+| An empty place in the strip | New tab, reopen, bookmark all, tabs at the side, settings. No window names and no task manager |
+| The address field | macOS's own menu, with Paste and Go or Paste and Search, and Always Show Full Addresses. The clipboard is read when the menu opens, and not even then if macOS would ask the user |
+| The page | Back, reload, bookmark, save, print, source, inspect, and what extensions add (WebKit does that). Everything else is in a submenu |
+
+The source of a page opens in a tab of its own under a `view-source:` address (`PageSource.swift`). The text is what WebKit still has, kept in memory with the tab, so the site is not asked again and such tabs do not come back after quitting.
 
 ## Address bar and search
 

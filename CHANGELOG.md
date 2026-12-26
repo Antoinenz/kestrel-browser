@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Hold the back or forward button down, or right-click it, to go to any page before or after this one
+- Right-click the reload button to reload without the cache, or to empty this site's cache first
+- Right-click a tab to move it to a new window, where its page goes on as it was, to mute it or its whole site, or to close the tabs on either side
+- A speaker in the tab shows where sound comes from. Click it to mute the tab
+- Right-click an empty place among the tabs to bookmark all of them, in a folder
+- Paste and Go in the menu of the address field
+- A shorter menu for pages, with View Page Source
+
 ## 0.4.0
 
 - Coming from Safari: the import now also brings open tabs, tab groups, the icons of sites, and cookies, so you stay signed in. Choose what to bring under File > Import from Another Browser
