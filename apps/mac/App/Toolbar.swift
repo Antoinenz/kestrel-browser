@@ -187,8 +187,8 @@ final class Toolbar: NSView {
         let behind = omnibox.field.frame.width - text - 10
         hint.isHidden = hint.stringValue.isEmpty || behind < 40 || isMirrored
         if !hint.isHidden { box.lay(hint, from + label.width + text + 6, omnibox.field.frame.minY, min(behind, hint.intrinsicContentSize.width.rounded(.up) + 6), h) }
-        // The suggestions hang below the address, over the page.
-        omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: frame.maxY + Look.gap - 1, width: box.frame.width, height: omnibox.list.frame.height)
+        // The suggestions hang down from the address, over the page.
+        omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: frame.minY, width: box.frame.width, height: omnibox.list.frame.height)
     }
 }
 

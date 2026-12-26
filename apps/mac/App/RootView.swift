@@ -21,7 +21,7 @@ final class RootView: NSView {
         (self.strip, self.bar, self.content, self.find, self.list) = (strip, bar, content, find, list)
         super.init(frame: .zero)
         wantsLayer = true
-        for view in [content, find, bar, strip, edge, list] { addSubview(view) }
+        for view in [content, find, strip, edge, list, bar] { addSubview(view) }
         edge.onDrag = { [weak self] x in
             guard let self else { return }
             let width = (isMirrored ? bounds.width - x : x) - Look.gap

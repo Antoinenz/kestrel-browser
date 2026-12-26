@@ -14,7 +14,8 @@ struct Row: Equatable {
     var isTall: Bool { [.site, .tab, .page].contains(kind) }
 }
 
-/// Drawn inside the browser window, over the page, so opening it does not create a window.
+/// Drawn inside the browser window, over the page, so opening it does not create a window. It begins behind the address
+/// field, in the same colour, so that both look like one.
 final class SuggestionList: NSView {
     var onPick: ((Row) -> Void)?
     /// The icon of a site.
@@ -26,15 +27,14 @@ final class SuggestionList: NSView {
     private var places: [(y: CGFloat, title: String?)] = []
     private var choice = 0
     private var pointed: Int?
-    private static let title: CGFloat = 26, low: CGFloat = 28, tall: CGFloat = 42, edge: CGFloat = 6
+    private static let title: CGFloat = 26, low: CGFloat = 28, tall: CGFloat = 42, edge: CGFloat = 3
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 12
-        layer?.borderWidth = 1
+        layer?.cornerRadius = Look.corner
         shadow = NSShadow()
-        layer?.shadowOpacity = 0.25
+        layer?.shadowOpacity = 0.2
         layer?.shadowRadius = 12
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
     }
@@ -42,8 +42,7 @@ final class SuggestionList: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.backgroundColor = Look.fill.cgColor
     }
 
     /// Without those there is no room for in the window.
@@ -55,7 +54,7 @@ final class SuggestionList: NSView {
     private static func height(_ row: Row) -> CGFloat { row.isTall ? tall : low }
 
     private func place(_ rows: [Row], _ typed: String) -> [(y: CGFloat, title: String?)] {
-        var y = Self.edge
+        var y = Look.row
         return rows.indices.map { i in
             var title: String?
             // The first one is what Return opens and needs no title, and neither do more of its kind.
@@ -115,7 +114,7 @@ final class SuggestionList: NSView {
             lay(views[i], Self.edge, places[i].y, bounds.width - Self.edge * 2, Self.height(rows[i]))
             guard places[i].title != nil, let label = titles.popFirst() else { continue }
             let h = label.intrinsicContentSize.height
-            lay(label, Self.edge + 9, places[i].y - h - 4, bounds.width - 30, h)
+            lay(label, 8, places[i].y - h - 4, bounds.width - 30, h)
         }
     }
 
@@ -139,13 +138,13 @@ private final class RowView: NSView {
     private let icon = NSImageView(), title = NSTextField(labelWithString: ""), detail = NSTextField(labelWithString: "")
     private var row = Row(kind: .go, text: "")
     private var typed = ""
-    var isChosen = false { didSet { if isChosen != oldValue { dress() } } }
+    var isChosen = false { didSet { if isChosen != oldValue { needsDisplay = true } } }
     var isPointedAt = false { didSet { if isPointedAt != oldValue { needsDisplay = true } } }
 
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 7
+        layer?.cornerRadius = Look.corner - 3
         for label in [title, detail] { (label.lineBreakMode, label.usesSingleLineMode) = (.byTruncatingTail, true) }
         detail.font = .systemFont(ofSize: 11)
         for view in [icon, title, detail] { addSubview(view) }
@@ -156,7 +155,7 @@ private final class RowView: NSView {
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
     override func updateLayer() {
-        layer?.backgroundColor = isChosen ? NSColor.selectedContentBackgroundColor.cgColor : isPointedAt ? NSColor.labelColor.withAlphaComponent(0.07).cgColor : nil
+        layer?.backgroundColor = isChosen || isPointedAt ? NSColor.labelColor.withAlphaComponent(isChosen ? 0.12 : 0.06).cgColor : nil
     }
 
     func show(_ row: Row, typed: String, icon image: NSImage?) {
@@ -170,9 +169,8 @@ private final class RowView: NSView {
     }
 
     private func dress() {
-        let strong: NSColor = isChosen ? .alternateSelectedControlTextColor : .labelColor
-        let weak = isChosen ? strong.withAlphaComponent(0.75) : .secondaryLabelColor
-        let text = NSMutableAttributedString(string: row.text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: strong])
+        let weak = NSColor.secondaryLabelColor
+        let text = NSMutableAttributedString(string: row.text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
         // What a search adds to the typed words is less loud than the words.
         let start = (typed as NSString).length
         if row.kind == .search, start < text.length, row.text.lowercased().hasPrefix(typed.lowercased()) {
@@ -186,17 +184,19 @@ private final class RowView: NSView {
 
     override func layout() {
         super.layout()
-        lay(icon, 9, (bounds.height - 16) / 2, 16, 16)
-        let first = title.intrinsicContentSize, second = detail.intrinsicContentSize, width = bounds.width - 34 - 10
+        // Right below those in the address field.
+        let x: CGFloat = 27
+        lay(icon, 5, (bounds.height - 16) / 2, 16, 16)
+        let first = title.intrinsicContentSize, second = detail.intrinsicContentSize, width = bounds.width - x - 10
         if row.isTall, !row.detail.isEmpty {
             let top = ((bounds.height - first.height - second.height - 1) / 2).rounded()
-            lay(title, 34, top, width, first.height)
-            lay(detail, 34, top + first.height + 1, width, second.height)
+            lay(title, x, top, width, first.height)
+            lay(detail, x, top + first.height + 1, width, second.height)
         } else {
             // Labels keep a little room at both ends, which their own size leaves out.
             let taken = row.detail.isEmpty ? width : min(first.width.rounded(.up) + 6, width)
-            lay(title, 34, ((bounds.height - first.height) / 2).rounded(), taken, first.height)
-            lay(detail, 34 + taken + 4, ((bounds.height - second.height) / 2 + 1).rounded(), width - taken - 4, second.height)
+            lay(title, x, ((bounds.height - first.height) / 2).rounded(), taken, first.height)
+            lay(detail, x + taken + 4, ((bounds.height - second.height) / 2 + 1).rounded(), width - taken - 4, second.height)
         }
     }
 }
