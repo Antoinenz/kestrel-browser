@@ -1,0 +1,31 @@
+[package]
+name = "sync-core"
+description = "What the browser and the sync server share: keys, encryption, merging and messages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+argon2 = { version = "0.6", default-features = false, features = ["alloc", "zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+data-encoding = "2"
+ed25519-dalek = "3"
+getrandom = "0.4"
+hkdf = "0.13"
+hmac = "0.13"
+hpke = { version = "0.15.3", default-features = false, features = ["alloc", "chacha", "getrandom", "hkdfsha2", "mlkem", "x25519"] }
+opaque-ke = { version = "4.0.1", default-features = false, features = ["ristretto255", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+# opaque-ke 4 is made for the older ones.
+rand_core-old = { package = "rand_core", version = "0.6", features = ["getrandom"] }
+sha2-old = { package = "sha2", version = "0.10" }
+unicode-normalization = "0.1"
+zeroize = "1"

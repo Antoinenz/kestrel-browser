@@ -13,3 +13,14 @@ publish = false
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# Only sync uses these. Without this its checks take minutes.
+[profile.dev.package]
+argon2.opt-level = 3
+blake2.opt-level = 3
+chacha20.opt-level = 3
+curve25519-dalek.opt-level = 3
+keccak.opt-level = 3
+ml-kem.opt-level = 3
+poly1305.opt-level = 3
+sha2.opt-level = 3
