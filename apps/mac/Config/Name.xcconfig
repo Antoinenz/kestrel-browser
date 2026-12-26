@@ -23,6 +23,10 @@ UPDATE_KEY = 5de8ac99d420b14a1f0d3bd1af3ed699d96bd77241be72e523f72068f840b653
 
 // Takes reports about problems, and later sync (docs/15-sync.md). ReportKey.txt is the public key that reports are sealed for.
 SERVER = https:/$()/kestrel.rossi.nz
+// Whether the settings have a page for it. In releases once the server takes new accounts.
+SYNC_release = NO
+SYNC_dev = YES
+SYNC = $(SYNC_$(CHANNEL))
 
 // Signing without an account. Local.xcconfig can choose a certificate; it is not committed.
 CODE_SIGN_STYLE = Manual

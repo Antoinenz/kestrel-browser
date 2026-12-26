@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if !Settings.restoresTabs || !session.restore() { session.newWindow() }
         sleeper = Sleeper(session: session)
         updater?.start()
+        session.syncer.start()
         session.finishDeleting()
         open(waiting)
         waiting = []
@@ -46,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// A damaged database must not keep the browser from opening, and must not be thrown away unasked.
     private func open(_ folder: URL) -> Session? {
-        do { return try Session(folder: folder, updater: updater) } catch {
+        do { return try Session(folder: folder, updater: updater, server: Syncer.server) } catch {
             let alert = NSAlert()
             alert.alertStyle = .critical
             alert.messageText = String(localized: "Your tabs and history can’t be read")
@@ -59,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let file = folder.appending(path: "browser.db" + ending)
                 try? FileManager.default.moveItem(at: file, to: folder.appending(path: "browser-old-\(stamp).db" + ending))
             }
-            return try? Session(folder: folder, updater: updater)
+            return try? Session(folder: folder, updater: updater, server: Syncer.server)
         }
     }
 

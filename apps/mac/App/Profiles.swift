@@ -31,6 +31,14 @@ import WebKit
         }
     }
 
+    /// Again, after another device has changed something.
+    func read() {
+        storage.flush()
+        guard let now = try? storage.profiles(), !now.isEmpty, now != all else { return }
+        all = now
+        onChange()
+    }
+
     subscript(id: Int64?) -> Profile? { all.first { $0.id == id } }
 
     func add(_ name: String) throws -> Profile {

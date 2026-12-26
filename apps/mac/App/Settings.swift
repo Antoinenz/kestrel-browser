@@ -8,7 +8,7 @@ enum Settings {
     /// Called once, before anything reads them.
     static func start() {
         UserDefaults.standard.register(defaults: [
-            "restoresTabs": true, "holdsToQuit": true, "searchEngine": "duckduckgo", "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
+            "restoresTabs": true, "holdsToQuit": true, "syncsBookmarks": true, "syncsHistory": true, "searchEngine": "duckduckgo", "updatesAutomatically": true, "suggestsSearches": true, "suggestsHistory": true,
             "showsWholeAddress": false, "showsStar": true, "showsExtensions": true, "showsProfile": true, "showsLinks": true, "showsOutline": true, "showsSites": true, "tabsAtSide": false, "sideWidth": 200, "look": Look.system.rawValue,
         ])
         dress()
@@ -37,6 +37,8 @@ enum Settings {
         get { flag("updatesAutomatically") }
         set { UserDefaults.standard.set(newValue, forKey: "updatesAutomatically") }
     }
+    static var syncsBookmarks: Bool { flag("syncsBookmarks") }
+    static var syncsHistory: Bool { flag("syncsHistory") }
     static var suggestsSearches: Bool { flag("suggestsSearches") }
     static var suggestsHistory: Bool { flag("suggestsHistory") }
     static var showsWholeAddress: Bool {

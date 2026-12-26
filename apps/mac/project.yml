@@ -54,6 +54,7 @@ targets:
         UpdateFeed: $(UPDATE_FEED)
         UpdateKey: $(UPDATE_KEY)
         Server: $(SERVER)
+        Sync: $(SYNC)
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSCameraUsageDescription: Websites you allow can use the camera.

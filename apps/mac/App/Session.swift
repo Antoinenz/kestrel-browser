@@ -7,6 +7,7 @@ final class Session {
     let downloads = Downloads()
     let updater: Updater?
     let profiles: Profiles
+    let syncer: Syncer
     let folder: URL
     private(set) var windows: [BrowserWindow] = []
     private var used: [Int64: OpenProfile] = [:]
@@ -15,12 +16,14 @@ final class Session {
     private var nextTab: UInt64
     private var nextWindow: Int64 = 1
 
-    init(folder: URL, updater: Updater? = nil) throws {
+    init(folder: URL, updater: Updater? = nil, server: URL? = nil) throws {
         (self.folder, self.updater) = (folder, updater)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         storage = try Storage.open(path: folder.appending(path: "browser.db").path)
         nextTab = try storage.nextTab()
         profiles = try Profiles(storage: storage, folder: folder)
+        syncer = Syncer(storage: storage, folder: folder, server: server)
+        syncer.onChange = { [weak self] in self?.show(fromElsewhere: $0) }
         profiles.onChange = { [weak self] in self?.windows.forEach { $0.showProfile() } }
     }
     static let isCheck = CommandLine.arguments.contains { $0.hasPrefix("--check") }
@@ -52,7 +55,15 @@ final class Session {
     }
 
     func followSettings() { windows.forEach { $0.followSettings() } }
-    func bookmarksChanged() { windows.forEach { $0.bookmarksChanged() } }
+    func bookmarksChanged() {
+        windows.forEach { $0.bookmarksChanged() }
+        syncer.bookmarksChanged()
+    }
+    /// What another device has changed.
+    private func show(fromElsewhere hasProfiles: Bool) {
+        if hasProfiles { profiles.read() }
+        windows.forEach { $0.bookmarksChanged() }
+    }
     func historyChanged() { windows.forEach { $0.home?.refresh() } }
     /// The profile of the window in front. If that is private or there is none, the one used last.
     var current: Profile { profiles[front?.profile.id] ?? profiles[last] ?? profiles.all[0] }

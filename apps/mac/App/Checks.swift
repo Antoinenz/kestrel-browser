@@ -34,6 +34,7 @@ final class Checks {
             case "--check-edges": await checks.edges()
             case "--check-choices": await checks.choices()
             case "--check-report": await checks.report()
+            case "--check-sync": await checks.sync()
             case "--check-home": await checks.homePage()
             case "--check-motion": await checks.motion()
             case "--check-loading": await checks.loading()
@@ -1949,6 +1950,145 @@ final class Checks {
     }
 
     private func picture(_ window: BrowserWindow, _ name: String) async { await picture(window.window, name) }
+
+    // MARK: Sync
+
+    /// Two browsers with one account, and the real server beside them (`cargo build -p sync-server`).
+    private func sync() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let app = AppDelegate.shared!, mail = folder.appending(path: "mail.txt")
+        let repo = (0..<5).reduce(Bundle.main.bundleURL) { url, _ in url.deletingLastPathComponent() }
+        let program = repo.appending(path: "target/debug/sync-server")
+        guard FileManager.default.isExecutableFile(atPath: program.path) else { return expect(false, "the server is built: \(program.path)") }
+        let made = Process(), secret = Pipe()
+        (made.executableURL, made.arguments, made.standardOutput) = (program, ["secret"], secret)
+        try! made.run()
+        let key = String(decoding: secret.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let server = Process(), words = Pipe()
+        (server.executableURL, server.standardError) = (program, words)
+        server.environment = ["SYNC_SECRET": key, "SYNC_DB": folder.appending(path: "sync.db").path, "SYNC_LISTEN": "127.0.0.1:0", "SYNC_SIGNUP": "open", "SYNC_MAIL": "/usr/bin/tee -a \(mail.path)"]
+        try! server.run()
+        defer { server.terminate() }
+        var said = ""
+        while !said.hasSuffix("\n"), let more = try? words.fileHandleForReading.read(upToCount: 1), !more.isEmpty { said += String(decoding: more, as: UTF8.self) }
+        guard let port = said.firstMatch(of: /:(\d+)\s*$/)?.1, let address = URL(string: "http://127.0.0.1:\(port)") else { return expect(false, "the server listens: \(said)") }
+
+        session = try! Session(folder: folder.appending(path: "Mac"), server: address)
+        let other = try! Session(folder: folder.appending(path: "Laptop"), server: address)
+        app.useForChecks(session)
+        let window = session.newWindow(), mac = session.syncer, laptop = other.syncer
+        session.profiles.change(session.current.id, name: "Kererū", color: .green)
+        window.profile.core.saveBookmark(url: "https://kea.example/", title: "Kea")
+        window.profile.core.recordVisit(url: "https://kea.example/", title: "Kea")
+
+        // A new account, step by step.
+        let page = SettingsWindow(session: session, updater: nil), settings = page.window()
+        page.show(.sync)
+        settings.orderBack(nil)
+        await picture(settings, "100-sync-signed-out")
+        var form = AccountForm(.create, mac)
+        let sheet = NSWindow(contentViewController: NSHostingController(rootView: AccountView(form: form) {}))
+        sheet.orderBack(nil)
+        (form.email, form.password) = ("tui@example", "slow the sun")
+        expect(!form.canGoOn, "an address has to be one")
+        (form.email, form.password) = ("tui@example.org", "too short")
+        expect(!form.canGoOn, "and the password long enough")
+        form.password = "slow the sun down"
+        await picture(sheet, "101-sync-create")
+        await form.next()
+        expect(form.step == .keep && form.recovery.count == 44 && !form.canGoOn, "the recovery code has to be kept first")
+        // All of it has to be on the screen: two lines, and a sentence that takes two more.
+        try? await Task.sleep(for: .milliseconds(200))
+        expect(sheet.contentView!.fittingSize.height > 270, "and there is room for all of it: \(sheet.contentView!.fittingSize)")
+        await picture(sheet, "102-sync-recovery-code")
+        form.hasKept = true
+        await form.next()
+        await picture(sheet, "103-sync-mail")
+        form.code = "00000000"
+        await form.next()
+        expect(form.step == .mail && form.problem == .Wrong && mac.email == nil, "a wrong code goes nowhere")
+        await picture(sheet, "104-sync-wrong")
+        await until("an email comes") { (try? String(contentsOf: mail, encoding: .utf8))?.isEmpty == false }
+        form.code = (try? String(contentsOf: mail, encoding: .utf8))?.split(separator: "\r\n\r\n").last?.split(separator: "\n").first.map { $0.filter(\.isNumber) } ?? ""
+        await form.next()
+        expect(form.step == .done && mac.email == "tui@example.org", "the right one does")
+        await picture(sheet, "105-sync-ready")
+        let recovery = form.recovery, file = folder.appending(path: "Mac/Account.key")
+        let mode = try? FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+        expect(mode == 0o600 && (try? file.resourceValues(forKeys: [.isExcludedFromBackupKey]))?.isExcludedFromBackup == true, "the keys are for this user only, and in no backup")
+        await until("the first sync is done") { mac.last != nil && !mac.isRunning }
+
+        // The other one.
+        form = AccountForm(.signIn, laptop)
+        (form.email, form.password) = (" Tui@example.org ", "not the password")
+        await form.next()
+        expect(form.step == .first && form.problem == .Wrong, "a wrong password does not sign in")
+        form.password = "slow the sun down"
+        await form.next()
+        expect(form.step == .done && laptop.email != nil, "the right one does")
+        let there = other.newWindow().profile.core
+        await until("bookmarks and history are there") { there.isBookmarked(url: "https://kea.example/") && there.recentPages(text: "kea", limit: 9).count == 1 }
+        expect(other.profiles.all.map(\.name) == ["Kererū"] && other.profiles.all[0].shade == .green, "the profile has its name and colour")
+        window.go(to: site.appending(path: "article"))
+        await until("a page loads") { window.selected?.title == "Article" }
+        let url = window.selected!.url!.absoluteString
+        expect(!window.isBookmarked, "it has no bookmark")
+        there.saveBookmark(url: url, title: "Article")
+        other.bookmarksChanged()
+        await until("a bookmark goes up by itself") { laptop.last.map { -$0.timeIntervalSinceNow < 1 } == true && !laptop.isRunning && !there.bookmarks().isEmpty }
+        try? await Task.sleep(for: .seconds(2.5))
+        await mac.sync()
+        expect(window.isBookmarked && mac.problem == nil, "and the star of the other one knows")
+        await picture(window, "106-sync-star")
+
+        // Codes from an app.
+        form = AccountForm(.startCodes, mac)
+        sheet.contentViewController = NSHostingController(rootView: AccountView(form: form) {})
+        form.password = "slow the sun down"
+        await form.next()
+        expect(form.step == .setUp && form.link.hasPrefix("otpauth://totp/") && form.link.contains("tui@example.org"), "there is something to scan: \(form.link.prefix(60))…")
+        await picture(sheet, "107-sync-codes")
+        form.code = Self.code(form.secret!.secret)
+        await form.next()
+        expect(form.step == .done, "codes are on")
+        await mac.sync()
+        page.show(.sync)
+        await until("the page knows both") { (try? await mac.ask { try $0.info() })?.devices.count == 2 }
+        await mac.sync()
+        try? await Task.sleep(for: .milliseconds(600))
+        await picture(settings, "108-sync-signed-in")
+
+        // Without the password, which signs out all others.
+        form = AccountForm(.forgot, laptop)
+        (form.email, form.oldRecovery, form.newPassword) = ("tui@example.org", recovery.lowercased(), "another long password")
+        await form.next()
+        form.hasKept = true
+        await form.next()
+        expect(form.step == .done && laptop.email != nil && form.recovery != recovery, "the recovery code sets a new password")
+        await mac.sync()
+        expect(mac.email == nil && mac.problem == .SignedOut && mac.lost == "tui@example.org" && !FileManager.default.fileExists(atPath: file.path), "the other one is signed out")
+        expect(window.isBookmarked, "and keeps everything")
+        try? await Task.sleep(for: .milliseconds(300))
+        await picture(settings, "109-sync-lost")
+
+        await laptop.signOut()
+        expect(laptop.email == nil && there.bookmarks().count == 2, "signing out leaves everything, too")
+        expect(await (try? laptop.signIn("tui@example.org", "another long password")) == true, "and in again")
+        server.terminate()
+        server.waitUntilExit()
+        await laptop.sync()
+        expect(laptop.problem == .Offline && laptop.email != nil, "without a server it goes on later")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+    /// As an app shows it now (RFC 6238).
+    private static func code(_ secret: String) -> String {
+        let letters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"), bits = secret.compactMap(letters.firstIndex).map { String($0 + 32, radix: 2).dropFirst() }.joined()
+        let key = stride(from: 0, to: bits.count / 8 * 8, by: 8).map { UInt8(bits.dropFirst($0).prefix(8), radix: 2)! }
+        let step = withUnsafeBytes(of: UInt64(Date.now.timeIntervalSince1970 / 30).bigEndian) { Data($0) }
+        let mac = Array(HMAC<Insecure.SHA1>.authenticationCode(for: step, using: SymmetricKey(data: key))), at = Int(mac[19] & 15)
+        let number = mac[at..<at + 4].reduce(0) { $0 << 8 | UInt32($1) } & 0x7fff_ffff
+        return String(format: "%06d", number % 1_000_000)
+    }
 
     // MARK: The new tab page
 

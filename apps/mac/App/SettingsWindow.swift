@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The settings: a row of icons, and one short page for each. The window takes the size of the page.
 final class SettingsWindow: NSTabViewController {
-    enum Page: String { case general, appearance, search, privacy, profiles, extensions, updates }
+    enum Page: String { case general, appearance, search, privacy, profiles, sync, extensions, updates }
 
     init(session: Session, updater: Updater?) {
         super.init(nibName: nil, bundle: nil)
@@ -15,10 +15,13 @@ final class SettingsWindow: NSTabViewController {
         add(.search, String(localized: "Search"), "magnifyingglass", SearchPage(session: session))
         add(.privacy, String(localized: "Privacy"), "hand.raised", PrivacyPage(session: session))
         add(.profiles, String(localized: "Profiles"), "person.crop.circle", ProfilesPage(session: session))
+        if Self.hasSync { add(.sync, String(localized: "Sync"), "cloud", SyncPage(syncer: session.syncer)) }
         add(.extensions, String(localized: "Extensions"), "puzzlepiece.extension", ExtensionsPage(session: session))
         if let updater { add(.updates, String(localized: "Updates"), "arrow.triangle.2.circlepath", UpdatesPage(updater: updater)) }
         show(Page(rawValue: UserDefaults.standard.string(forKey: "settingsPage") ?? "") ?? .general)
     }
+    /// Not for everybody yet, see SYNC in Name.xcconfig.
+    static var hasSync: Bool { Bundle.main.object(forInfoDictionaryKey: "Sync") as? String == "YES" }
     required init?(coder: NSCoder) { fatalError() }
 
     private func add(_ page: Page, _ title: String, _ symbol: String, _ view: some View) {
