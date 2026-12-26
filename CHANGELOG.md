@@ -11,6 +11,7 @@
 - Tabs slide when they open, close and move, and typing never waits for it. Not with Reduce Motion
 - A turning ring in the tab and a thin line above the page show that a page loads
 - Tabs are grey while another window is in front
+- Servers with a certificate of their own, such as a router or Proxmox at home, can be opened after a warning. The choice counts for that one certificate, and the menu at the start of the address field takes it back
 - Clicking the button of an extension again closes its popup
 - Fixes tabs that stayed highlighted after opening many with the plus button
 - Fixes imported tabs that stayed blank

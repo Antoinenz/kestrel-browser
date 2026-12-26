@@ -87,7 +87,7 @@ Each of these is solved but must be wired by hand through `WKUIDelegate`, `WKNav
 - JavaScript alert/confirm/prompt
 - file picker for `<input type=file>`
 - camera / mic / geolocation permission prompts
-- HTTP auth challenges and certificate error pages
+- HTTP auth challenges and certificate error pages (`Certificates.swift`: the user can go on to a server macOS does not trust; the SHA-256 of that one certificate is kept per profile, host and port, and nothing is added to the keychain)
 - downloads (progress, destination, quarantine)
 - find in page (`WKWebView.find(_:configuration:completionHandler:)`, macOS 11+)
 - printing
