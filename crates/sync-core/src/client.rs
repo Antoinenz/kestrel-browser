@@ -176,6 +176,10 @@ impl<'a> Client<'a> {
 
     /// Signs out all other devices. No record is touched.
     pub fn change_password(&mut self, keys: &Keys, password: &str, code: Option<&RecoveryCode>) -> Result<()> {
+        self.new_password(keys, password, code, 0)
+    }
+
+    fn new_password(&mut self, keys: &Keys, password: &str, code: Option<&RecoveryCode>, version: u64) -> Result<()> {
         let (choose, request) = Choose::start(password)?;
         let reply: Message = self.tell("/v1/password/start", &Message { message: request.into() })?;
         let chosen = choose.finish(&reply.message.0)?;
@@ -184,11 +188,13 @@ impl<'a> Client<'a> {
             wrap: keys.wrap(Wrap::Password, &chosen.secret).into(),
             recovery: code.map(|c| recovery(keys, c)),
             epoch: keys.epoch,
+            version,
         };
         self.tell::<Empty>("/v1/password/finish", &new).map(|_| ())
     }
 
     /// Replaces the account key, for when a device was stolen. Until the last step everything stays as it was.
+    /// `Problem::Behind` means that another device sent something meanwhile: then once more from the start.
     pub fn rotate(
         &mut self,
         keys: &Keys,
@@ -206,7 +212,7 @@ impl<'a> Client<'a> {
             self.tell::<Empty>("/v1/push", &push)?;
             copy.pushed(&push);
         }
-        self.change_password(&new, password, Some(code))?;
+        self.new_password(&new, password, Some(code), replica.version())?;
         *replica = copy;
         // The old name was sealed with the old key.
         self.name_device(&new, device)?;

@@ -237,6 +237,8 @@ pub struct NewPassword {
     pub recovery: Option<Recovery>,
     /// The next one finishes the change of the account key.
     pub epoch: u32,
+    /// For a new account key: what the device had seen under the old one. If there is more by now, it would be lost.
+    pub version: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
