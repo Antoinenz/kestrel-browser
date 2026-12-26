@@ -1,14 +1,6 @@
 import AppKit
 import BrowserCore
 
-struct Row {
-    enum Kind { case go, search, history, bang }
-    let kind: Kind
-    let text: String
-    let detail: String
-    let url: String
-}
-
 /// Shows only the site's name until it is clicked, then the whole address.
 final class AddressField: NSTextField {
     var address: URL? { didSet { if currentEditor() == nil { stringValue = short } } }
@@ -33,29 +25,51 @@ final class AddressField: NSTextField {
     }
 }
 
-/// The address field and its list. Local results are ready within the keystroke; DuckDuckGo's are added when they arrive.
+/// The address field and its list. What is known here is ready within the keystroke, and completes the address in the
+/// field. DuckDuckGo's suggestions are added when they arrive.
 final class Omnibox: NSObject, NSTextFieldDelegate {
     let field = AddressField()
     let list = SuggestionList()
     /// The site of a finished bang, shown in front of the words. Otherwise a warning about an unencrypted page.
     let site = SiteLabel()
+    /// What Return would open, behind the text: the name of the site, or that it is a search.
+    let hint = NSTextField(labelWithString: "")
+    /// At the start of the field while typing: a magnifier, or the icon of the site that would open.
+    let sign = NSImageView()
+    /// Something beside the text changed.
+    var onChange: (() -> Void)?
     /// The address, and whether it goes in a new tab.
     var onGo: ((URL, Bool) -> Void)?
+    /// For checks, so that they do not depend on what DuckDuckGo answers.
+    var isOffline = false
+    /// The other tabs of this profile.
+    var openTabs: () -> [Tab] = { [] }
+    var onSwitch: ((UInt64) -> Void)?
     /// The user is done here and wants to be back in the page.
     var onLeave: (() -> Void)?
     private let core: Core
+    private let icons: Icons
     /// What is typed there is nobody's business.
     private let isPrivate: Bool
     private var bang: String?
     private var rows: [Row] = []
     private var choice = 0
     private var typed = ""
+    /// What the field held when the rows were made for it, so that a fast Return never uses old ones.
+    private var shown = ""
+    /// DuckDuckGo's last suggestions. Those that still fit stay until the next ones are here, so the list keeps calm.
+    private var suggested: (text: String, words: [String]) = ("", [])
     private var request: Task<Void, Never>?
-    private var isEditing = false
+    private(set) var isEditing = false
 
-    init(core: Core, isPrivate: Bool) {
-        (self.core, self.isPrivate) = (core, isPrivate)
+    init(core: Core, icons: Icons, isPrivate: Bool) {
+        (self.core, self.icons, self.isPrivate) = (core, icons, isPrivate)
         super.init()
+        hint.font = .systemFont(ofSize: 13)
+        hint.textColor = .secondaryLabelColor
+        hint.lineBreakMode = .byTruncatingTail
+        sign.contentTintColor = .secondaryLabelColor
+        list.icon = { [icons] in icons.icon(for: $0) }
         field.placeholderString = String(localized: "Search DuckDuckGo or type an address")
         field.setAccessibilityLabel(String(localized: "Address"))
         field.font = .systemFont(ofSize: 13)
@@ -65,9 +79,10 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         field.cell?.isScrollable = true
         field.cell?.wraps = false
         field.delegate = self
-        field.onFocus = { [weak self] in self?.isEditing = $0; self?.warn() }
+        field.onFocus = { [weak self] in self?.isEditing = $0; self?.warn(); self?.explain() }
         list.isHidden = true
         list.onPick = { [weak self] in self?.go($0) }
+        explain()
     }
 
     /// The address of the page in front.
@@ -85,49 +100,108 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
 
     func controlTextDidChange(_ notification: Notification) {
         takeFinishedBang()
+        let before = typed
         typed = field.stringValue
-        rows = localRows(typed)
-        choice = 0
-        show()
+        // Deleting must not bring back what was deleted.
+        refresh(completing: typed.count > before.count || !before.hasPrefix(typed))
         request?.cancel()
-        // Words meant for another site are not DuckDuckGo's business.
-        guard Settings.suggestsSearches, !isPrivate, !rows.isEmpty, rows[0].kind == .search, bang == nil, core.resolve(text: typed)?.site == nil,
-              !rows.contains(where: { $0.kind == .bang }) else { return }
+        // Words meant for another site are not DuckDuckGo's business, and neither is a whole address.
+        guard Settings.suggestsSearches, !isOffline, !isPrivate, bang == nil, let first = core.resolve(text: typed), first.isSearch, first.site == nil,
+              !rows.contains(where: { $0.kind == .bang }) else { suggested = ("", []); return }
         let text = typed
         request = Task {
             guard let url = URL(string: core.searchSuggestionsUrl(text: text)),
                   let (data, _) = try? await OpenProfile.web.data(from: url), !Task.isCancelled, typed == text else { return }
-            let known = Set(rows.map(\.text))
-            rows += core.parseSearchSuggestions(reply: data).filter { !known.contains($0) }.prefix(6).compactMap { s in
-                core.resolve(text: s).map { Row(kind: .search, text: s, detail: "", url: $0.url) }
-            }
-            show()
+            suggest(core.parseSearchSuggestions(reply: data))
         }
     }
 
-    private func localRows(_ text: String) -> [Row] {
+    /// Adds them after the words themselves. What is chosen stays chosen.
+    func suggest(_ new: [String]) {
+        suggested = (typed, new)
+        let chosen = rows.indices.contains(choice) ? rows[choice] : nil
+        rows = localRows(typed, completing: rows.first?.kind == .site)
+        choice = chosen.flatMap(rows.firstIndex) ?? 0
+        show()
+    }
+
+    private func localRows(_ text: String, completing: Bool) -> [Row] {
         guard let first = core.resolve(text: bang.map { "!\($0) \(text)" } ?? text) else { return [] }
-        let head: Row
         if let site = first.site {
-            head = Row(kind: first.isSearch ? .search : .go, text: first.isSearch ? first.words : site, detail: first.isSearch ? String(localized: "Search \(site)") : String(localized: "Open"), url: first.url)
-        } else {
-            head = Row(kind: first.isSearch ? .search : .go, text: text, detail: first.isSearch ? String(localized: "Search DuckDuckGo") : String(localized: "Open"), url: first.url)
+            let head = first.isSearch ? Row(kind: .search, text: first.words, detail: String(localized: "Search \(site)"), url: first.url)
+                : Row(kind: .go, text: site, detail: String(localized: "Open"), url: first.url)
+            // The first one can be the site that Return opens already.
+            return [head] + (bang == nil ? bangs(text, but: site) : [])
         }
-        if bang != nil { return [head] }
-        // The first one can be the site that Return opens already.
-        let bangs = core.matchingBangs(text: text, limit: 6).filter { first.site == nil || $0.site != first.site }
-            .map { Row(kind: .bang, text: "!" + $0.trigger, detail: $0.site, url: "") }
-        if !bangs.isEmpty || first.site != nil { return [head] + bangs.prefix(5) }
-        guard Settings.suggestsHistory else { return [head] }
-        return [head] + core.suggest(text: text, limit: 4).map { Row(kind: .history, text: $0.title.isEmpty ? $0.url : $0.title, detail: $0.url, url: $0.url) }
+        let own = Row(kind: first.isSearch ? .search : .go, text: text, detail: first.isSearch ? "" : String(localized: "Open"), url: first.url)
+        let bangs = bangs(text, but: nil)
+        guard bang == nil, bangs.isEmpty else { return [own] + bangs }
+
+        var rows = [own], used: Set<String> = [own.url]
+        if Settings.suggestsHistory, let site = core.complete(text: text), completing || site.text.lowercased() == text.lowercased() {
+            let head = Row(kind: .site, text: site.title.isEmpty ? site.text : site.title, detail: site.text, url: site.url)
+            // The whole address of the site is not worth a second row.
+            rows = first.isSearch ? [head, Row(kind: .search, text: text, url: first.url)] : site.text.lowercased() == text.lowercased() ? [head] : [head, own]
+            used.insert(site.url)
+        }
+        if first.isSearch {
+            let fits = suggested.words.filter { $0.lowercased() != text.lowercased() && (suggested.text == text || $0.lowercased().hasPrefix(text.lowercased())) }
+            rows += fits.prefix(5).map { Row(kind: .search, text: $0, url: core.searchUrl(text: $0)) }
+        }
+        let words = text.split(separator: " ")
+        for tab in openTabs() {
+            guard let url = tab.url?.absoluteString, words.allSatisfy({ tab.title.localizedStandardContains($0) || url.localizedStandardContains($0) }) else { continue }
+            guard used.insert(url).inserted else { continue }
+            rows.append(Row(kind: .tab, text: tab.title, detail: Self.short(url), url: url, tab: tab.id))
+            if rows.count(where: { $0.kind == .tab }) == 2 { break }
+        }
+        guard Settings.suggestsHistory else { return rows }
+        return rows + core.suggest(text: text, limit: 6).filter { used.insert($0.url).inserted }.prefix(4).map {
+            Row(kind: .page, text: $0.title.isEmpty ? Self.short($0.url) : $0.title, detail: Self.short($0.url) + " • " + Self.when($0), url: $0.url, isBookmark: $0.isBookmark)
+        }
+    }
+    private func bangs(_ text: String, but site: String?) -> [Row] {
+        guard bang == nil else { return [] }
+        return core.matchingBangs(text: text, limit: 6).filter { $0.site != site }.prefix(5).map { Row(kind: .bang, text: "!" + $0.trigger, detail: $0.site) }
+    }
+    /// Without what every address has.
+    private static func short(_ url: String) -> String {
+        guard let parts = URL(string: url), let host = parts.host() else { return url }
+        let path = parts.path(percentEncoded: false)
+        return (host.hasPrefix("www.") ? String(host.dropFirst(4)) : host) + (path == "/" ? "" : path)
+    }
+    private static func when(_ page: BrowserCore.Page) -> String {
+        if page.lastVisit == 0 { return String(localized: "Bookmark") }
+        let now = Date.now, last = min(Date(timeIntervalSince1970: Double(page.lastVisit)), now)
+        let ago = now.timeIntervalSince(last) < 60 ? String(localized: "just now") : last.formatted(.relative(presentation: .numeric))
+        return String(localized: "Visited \(ago)")
     }
 
-    private func show() { list.show(rows, choice: choice) }
+    private func show() {
+        rows = list.fitting(rows, typed: typed)
+        shown = field.stringValue
+        list.show(rows, choice: choice, typed: typed)
+        explain()
+    }
+
+    /// Says beside the text what Return would do.
+    private func explain() {
+        let row = rows.indices.contains(choice) ? rows[choice] : nil
+        let text = switch row?.kind {
+        case .site?, .page?, .tab?: row!.text == field.stringValue ? "" : row!.text
+        case .search? where bang == nil: String(localized: "Search DuckDuckGo")
+        default: ""
+        }
+        hint.stringValue = text.isEmpty ? "" : "– " + text
+        let isPlace = row.map { $0.kind != .search && $0.kind != .bang } ?? false
+        sign.image = isPlace ? icons.icon(for: URL(string: row!.url)) ?? Look.symbol("globe", "", size: 12) : Look.symbol("magnifyingglass", "", size: 12)
+        onChange?()
+    }
 
     func dismiss() {
         request?.cancel()
         setBang(nil)
-        rows = []
+        (rows, suggested, choice) = ([], ("", []), 0)
         show()
     }
 
@@ -168,21 +242,22 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         setBang(nil)
         field.stringValue = "!\(bang) \(field.stringValue)"
         editor.setSelectedRange(NSRange(location: (bang as NSString).length + 1, length: 0))
-        refresh()
+        typed = field.stringValue
+        refresh(completing: false)
         return true
     }
 
     private func go(_ row: Row, inNewTab: Bool = false) {
         if row.kind == .bang { return complete(row) }
         dismiss()
+        if let tab = row.tab, !inNewTab { onSwitch?(tab); return }
         if let url = URL(string: row.url) { onGo?(url, inNewTab) }
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
-            // The row for typed text is made here, not read from the list, so a fast Return never uses an old one.
-            if let row = choice > 0 && choice < rows.count ? rows[choice] : localRows(field.stringValue).first {
+            if let row = shown == field.stringValue && rows.indices.contains(choice) ? rows[choice] : localRows(field.stringValue, completing: false).first {
                 // The second one is Return with Option.
                 go(row, inNewTab: selector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)))
             }
@@ -191,7 +266,9 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         case #selector(NSResponder.deleteBackward(_:)): return undoBang()
         case #selector(NSResponder.moveDown(_:)) where !rows.isEmpty: move(1)
         case #selector(NSResponder.moveUp(_:)) where !rows.isEmpty: move(-1)
-        case #selector(NSResponder.cancelOperation(_:)) where !rows.isEmpty: dismiss()
+        case #selector(NSResponder.cancelOperation(_:)) where !rows.isEmpty:
+            put(typed)
+            dismiss()
         case #selector(NSResponder.cancelOperation(_:)): onLeave?()
         default: return false
         }
@@ -203,25 +280,35 @@ final class Omnibox: NSObject, NSTextFieldDelegate {
         field.stringValue = typed
         editor?.setSelectedRange(NSRange(location: (typed as NSString).length, length: 0))
         finish(String(row.text.dropFirst()))
-        refresh()
+        typed = field.stringValue
+        refresh(completing: false)
     }
 
-    private func refresh() {
-        typed = field.stringValue
+    /// Makes the rows for what is typed, and writes the rest of the address behind it if there is one.
+    private func refresh(completing: Bool) {
         choice = 0
-        rows = localRows(typed)
+        let isPlain = editor.map { !$0.hasMarkedText() && $0.selectedRange() == NSRange(location: ($0.string as NSString).length, length: 0) } ?? false
+        rows = localRows(typed, completing: completing && isPlain)
+        if completing, isPlain, let head = rows.first, head.kind == .site, head.detail.count > typed.count { put(head.detail, keeping: typed) }
         show()
+    }
+    /// The rest is selected, so typing goes on as if it were not there.
+    private func put(_ text: String, keeping typed: String? = nil) {
+        field.stringValue = text
+        let end = (text as NSString).length, start = typed.map { ($0 as NSString).length } ?? end
+        editor?.setSelectedRange(NSRange(location: start, length: end - start))
     }
 
     private func move(_ step: Int) {
         choice = (choice + step + rows.count) % rows.count
-        switch rows[choice].kind {
-        case _ where choice == 0: field.stringValue = typed
-        case .history: field.stringValue = rows[choice].url
-        case .bang: field.stringValue = typed.prefix(upTo: typed.lastIndex(of: "!") ?? typed.endIndex) + rows[choice].text
-        default: field.stringValue = rows[choice].text
+        let row = rows[choice]
+        switch row.kind {
+        case .site where choice == 0: put(row.detail, keeping: typed)
+        case _ where choice == 0: put(typed)
+        case .page, .tab, .go, .site: put(row.url)
+        case .bang: put(typed.prefix(upTo: typed.lastIndex(of: "!") ?? typed.endIndex) + row.text)
+        case .search: put(row.text)
         }
-        field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         show()
     }
 
@@ -263,78 +350,4 @@ final class SiteLabel: NSView {
         lay(label, 0, ((bounds.height - h) / 2).rounded(), bounds.width - 17, h)
         lay(line, bounds.width - 9, 7, 1, bounds.height - 14)
     }
-}
-
-/// Drawn inside the browser window, over the page, so opening it does not create a window.
-final class SuggestionList: NSView {
-    var onPick: ((Row) -> Void)?
-    private var views: [NSTextField] = []
-    private var rows: [Row] = []
-    private var choice = 0
-    static let rowHeight: CGFloat = 32
-
-    init() {
-        super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 10
-        layer?.borderWidth = 1
-        shadow = NSShadow()
-        layer?.shadowOpacity = 0.25
-        layer?.shadowRadius = 10
-    }
-    required init?(coder: NSCoder) { fatalError() }
-    override var isFlipped: Bool { true }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.borderColor = NSColor.separatorColor.cgColor
-        for (i, view) in views.enumerated() {
-            view.superview?.layer?.backgroundColor = i == choice ? NSColor.selectedContentBackgroundColor.withAlphaComponent(0.25).cgColor : nil
-        }
-    }
-
-    func show(_ rows: [Row], choice: Int) {
-        self.rows = rows
-        self.choice = choice
-        isHidden = rows.isEmpty
-        while views.count < rows.count {
-            let holder = NSView()
-            holder.wantsLayer = true
-            holder.layer?.cornerRadius = 6
-            let label = NSTextField(labelWithString: "")
-            label.lineBreakMode = .byTruncatingTail
-            holder.addSubview(label)
-            addSubview(holder)
-            views.append(label)
-        }
-        for (i, view) in views.enumerated() {
-            view.superview?.isHidden = i >= rows.count
-            guard i < rows.count else { continue }
-            let text = NSMutableAttributedString(string: rows[i].text, attributes: [.font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
-            if !rows[i].detail.isEmpty {
-                text.append(NSAttributedString(string: "  —  " + rows[i].detail, attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.secondaryLabelColor]))
-            }
-            view.attributedStringValue = text
-        }
-        setFrameSize(NSSize(width: frame.width, height: CGFloat(rows.count) * Self.rowHeight + 12))
-        needsLayout = true
-        needsDisplay = true
-    }
-
-    override func layout() {
-        super.layout()
-        for (i, view) in views.enumerated() {
-            guard let holder = view.superview else { continue }
-            lay(holder, 6, 6 + CGFloat(i) * Self.rowHeight, bounds.width - 12, Self.rowHeight)
-            let h = view.intrinsicContentSize.height
-            holder.lay(view, 10, ((Self.rowHeight - h) / 2).rounded(), holder.bounds.width - 20, h)
-        }
-    }
-
-    // Acts on mouse down, because a click takes focus from the field and that hides the list.
-    override func mouseDown(with event: NSEvent) {
-        let i = Int((convert(event.locationInWindow, from: nil).y - 6) / Self.rowHeight)
-        if rows.indices.contains(i) { onPick?(rows[i]) }
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
 }

@@ -37,8 +37,9 @@ final class Toolbar: NSView {
         more.opensMenu(self, #selector(openMenu))
         (update.target, update.action) = (self, #selector(openUpdate))
         for view in [back, forward, reload, box, extensions, downloads, profile, update, more] { addSubview(view) }
-        for view in [site, omnibox.site, omnibox.field, star] { box.addSubview(view) }
+        for view in [site, omnibox.sign, omnibox.site, omnibox.hint, omnibox.field, star] { box.addSubview(view) }
         omnibox.site.onChange = { [weak self] in self?.needsLayout = true }
+        omnibox.onChange = { [weak self] in self?.needsLayout = true }
         showDownloads()
         showUpdate()
         showExtensions()
@@ -58,7 +59,7 @@ final class Toolbar: NSView {
             isLoading = tab.isLoading
             reload.show(isLoading ? "xmark" : "arrow.clockwise", isLoading ? String(localized: "Stop") : String(localized: "Reload"))
         }
-        if site.isHidden != (tab.url == nil) { needsLayout = true }
+        needsLayout = true
     }
     func showStar() {
         let isMarked = browser.isBookmarked
@@ -87,7 +88,9 @@ final class Toolbar: NSView {
     }
     func button(for id: String) -> NSView { own.first { $0.id == id }?.button ?? (extensions.isHidden ? more : extensions) }
     @objc private func useExtension(_ sender: NSButton) {
-        guard let id = sender.identifier?.rawValue else { return }
+        guard let id = sender.identifier?.rawValue, let button = sender as? ExtensionButton else { return }
+        // A second click closes the popup. The press has often closed it already, as any click beside it does.
+        if browser.profile.extensions?.closePopup(of: id, since: button.pressed) == true { return }
         browser.profile.extensions?.running[id]?.performAction(for: browser.selected)
     }
     func showDownloads() {
@@ -167,15 +170,23 @@ final class Toolbar: NSView {
         let start = step * 3 + 4
         lay(box, start, 0, end - 2 - start, row)
 
-        // Only pages have a site and can be bookmarked.
-        site.isHidden = browser.selected?.url == nil
-        star.isHidden = site.isHidden || !Settings.showsStar
-        let label = omnibox.site, from: CGFloat = site.isHidden ? 10 : 30, to = box.bounds.width - (star.isHidden ? 10 : 30)
+        // Only pages have a site and can be bookmarked. While typing, what Return would do is in the place of the site.
+        let isPage = browser.selected?.url != nil
+        site.isHidden = !isPage || omnibox.isEditing
+        omnibox.sign.isHidden = !site.isHidden
+        star.isHidden = !isPage || !Settings.showsStar
+        let label = omnibox.site, from: CGFloat = 30, to = box.bounds.width - (star.isHidden ? 10 : 30)
         let h = omnibox.field.intrinsicContentSize.height
         box.lay(site, 3, 3, row - 6, row - 6)
+        box.lay(omnibox.sign, 8, (row - 16) / 2, 16, 16)
         box.lay(star, box.bounds.width - row + 3, 3, row - 6, row - 6)
         box.lay(label, from + 2, 0, label.width, row)
         box.lay(omnibox.field, from + label.width, ((row - h) / 2).rounded(), to - from - label.width, h)
+        // Right behind the text, if there is room for some of it.
+        let hint = omnibox.hint, text = (omnibox.field.stringValue as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 13)]).width.rounded(.up)
+        let behind = omnibox.field.frame.width - text - 10
+        hint.isHidden = hint.stringValue.isEmpty || behind < 40 || isMirrored
+        if !hint.isHidden { box.lay(hint, from + label.width + text + 6, omnibox.field.frame.minY, min(behind, hint.intrinsicContentSize.width.rounded(.up) + 6), h) }
         // The suggestions hang below the address, over the page.
         omnibox.list.frame = NSRect(x: frame.minX + box.frame.minX, y: frame.maxY + Look.gap - 1, width: box.frame.width, height: omnibox.list.frame.height)
     }
@@ -238,6 +249,17 @@ class IconButton: NSButton {
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp], owner: self))
     }
+    /// Grey while another window is in front, like the window buttons.
+    override func viewWillMove(toWindow new: NSWindow?) {
+        super.viewWillMove(toWindow: new)
+        for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
+            if let new { NotificationCenter.default.addObserver(self, selector: #selector(followWindow), name: name, object: new) }
+        }
+    }
+    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); followWindow() }
+    /// Menus have buttons too, but are never the main window. In checks every window is behind another one.
+    @objc private func followWindow() { alphaValue = window?.canBecomeMain == true && window?.isMainWindow == false && !Session.isCheck ? 0.45 : 1 }
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
     override func draw(_ dirtyRect: NSRect) {
@@ -253,6 +275,13 @@ class IconButton: NSButton {
 final class ExtensionButton: IconButton {
     var badge = "" { didSet { if badge != oldValue { needsDisplay = true } } }
     var makeMenu: (() -> NSMenu?)?
+    /// When the mouse button went down on it. Seconds since the Mac started.
+    private(set) var pressed: TimeInterval = .infinity
+    override func mouseDown(with event: NSEvent) {
+        pressed = event.timestamp
+        super.mouseDown(with: event)
+        pressed = .infinity
+    }
     override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

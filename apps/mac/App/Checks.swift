@@ -27,6 +27,7 @@ final class Checks {
             case "--check-profiles": await checks.profiles()
             case "--check-import": await checks.importing()
             case "--check-side": await checks.tabsAtTheSide()
+            case "--check-typing": await checks.typing()
             case "--check-kept": await checks.keptExtensions()
             case "--check-pictures": await checks.picturesForReadme()
             default: await checks.run()
@@ -164,6 +165,7 @@ final class Checks {
 
         // Typing an address
         window.openLocation(nil)
+        window.omnibox.isOffline = true
         for letter in "art" { (window.omnibox.field.currentEditor() as? NSTextView)?.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) }
         expect(!window.omnibox.list.isHidden, "typing shows suggestions")
         await picture(window, "8-suggestions")
@@ -611,6 +613,82 @@ final class Checks {
 
     // MARK: Importing
 
+    /// What the address field completes, and what its list offers.
+    private func typing() async {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let window = session.newWindow(), box = window.omnibox, core = window.profile.core
+        window.window.setContentSize(NSSize(width: 1240, height: 820))
+        box.isOffline = true
+        var editor: NSTextView? { box.field.currentEditor() as? NSTextView }
+        func type(_ text: String) { for letter in text { editor?.insertText(String(letter), replacementRange: NSRange(location: NSNotFound, length: 0)) } }
+        func press(_ key: Selector) { editor?.doCommand(by: key) }
+        func start() { window.openLocation(nil); editor?.selectAll(nil); press(#selector(NSResponder.deleteBackward)) }
+        var kinds: [Row.Kind] { box.list.rows.map(\.kind) }
+        for (url, title, times) in [("https://www.youtube.com/", "YouTube", 3), ("https://www.youtube.com/watch?v=aB", "How to Make a Fog Machine", 2),
+                                    ("https://yourgarden.example/beans", "Your Garden: Beans", 1), ("https://github.com/you", "Your Repositories", 4)] {
+            for _ in 0..<times { core.recordVisit(url: url, title: title) }
+        }
+        let host = site.host()! + ":\(site.port!)"
+        core.recordVisit(url: site.absoluteString, title: "")
+        window.go(to: site.appending(path: "article"))
+        let page = window.selected!
+        await until("a page is open") { page.title == "Article" && !page.isLoading }
+        await until("the history has it") { !core.suggest(text: "article", limit: 1).isEmpty }
+        window.newTab(nil)
+
+        type("yo")
+        expect(box.field.stringValue == "youtube.com" && editor?.selectedRange() == NSRange(location: 2, length: 9), "the site is completed, and the rest is selected")
+        expect(box.hint.stringValue.hasSuffix("YouTube") && box.list.rows.first?.kind == .site, "and named")
+        box.suggest(["youtube", "youtube music", "your name", "yoghurt"])
+        expect(kinds == [.site, .search, .search, .search, .search, .search, .page, .page, .page], "searches and pages follow \(kinds)")
+        await picture(window, "60-typing")
+        type("u")
+        expect(box.field.stringValue == "youtube.com" && kinds.count(where: { $0 == .search }) == 4, "suggestions that still fit stay until the next ones come")
+        press(#selector(NSResponder.deleteBackward))
+        expect(box.field.stringValue == "you" && kinds.first == .search, "deleting takes the rest away and does not bring it back")
+        press(#selector(NSResponder.moveDown)); press(#selector(NSResponder.moveUp))
+        expect(box.field.stringValue == "you", "the arrows lead back to what was typed")
+
+        start()
+        type("sdfg")
+        box.suggest(["fsdf", "sdfg meaning"])
+        expect(box.hint.stringValue.contains("DuckDuckGo") && kinds == [.search, .search, .search], "words are a search, and say so")
+        await picture(window, "61-search")
+        press(#selector(NSResponder.moveDown))
+        expect(box.field.stringValue == "fsdf", "the arrows choose")
+        box.suggest(["other", "fsdf"])
+        expect(box.list.rows.count == 3, "and new ones may come meanwhile")
+
+        start()
+        type("artic")
+        expect(kinds == [.search, .tab], "an open tab is offered \(kinds)")
+        press(#selector(NSResponder.moveDown)); press(#selector(NSResponder.insertNewline))
+        expect(window.selected === page && window.tabs.count == 1, "it is shown, and the empty tab is gone")
+
+        window.newTab(nil)
+        type("127")
+        expect(box.field.stringValue == host, "the port belongs to the site \(box.field.stringValue)")
+        press(#selector(NSResponder.cancelOperation))
+        expect(box.field.stringValue == "127" && box.list.isHidden, "Escape keeps only what was typed")
+        start()
+        type(host + "/oth")
+        press(#selector(NSResponder.insertNewline))
+        await until("Return opens an address") { window.selected?.url?.path() == "/oth" }
+
+        // As much as a heavy user has, on every key
+        for i in 0..<30_000 { core.recordVisit(url: "https://site\(i % 900).example/page/\(i)", title: "Page number \(i) about yellow things") }
+        window.newTab(nil)
+        var slowest = Duration.zero
+        for letter in "yellow things" { slowest = max(slowest, ContinuousClock().measure { type(String(letter)) }) }
+        expect(slowest < .milliseconds(16), "a key takes less than a frame with 30,000 pages (\(slowest))")
+        window.window.appearance = NSAppearance(named: .aqua)
+        start()
+        type("you")
+        box.suggest(["youtube", "youtube music"])
+        await picture(window, "62-light")
+        print(failures == 0 ? "All fine" : "\(failures) wrong")
+    }
+
     /// From a made-up library, never from the browsers on this Mac.
     private func importing() async {
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -816,6 +894,12 @@ final class Checks {
         _ = await ask(tab, "badge", "13")
         await until("the badge changes while it is open") { button?.badge == "13" }
         expect(action?.popupPopover?.isShown == true && window.button(for: id) === button, "and the popup stays")
+        let start = ProcessInfo.processInfo.systemUptime
+        button?.performClick(nil)
+        await until("a second click closes it") { action?.popupPopover?.isShown != true }
+        expect(all.closePopup(of: id, since: start), "a click whose press closed it does not open it again")
+        button?.performClick(nil)
+        await until("but the next one does") { action?.popupPopover?.isShown == true }
         action?.closePopup()
         print("      ", names(window.extensionsMenu()).joined(separator: " | "))
         expect(dead(window.extensionsMenu()).isEmpty && names(window.extensionsMenu()).first == "Checker", "the puzzle piece lists it")

@@ -29,7 +29,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     init(id: Int64, session: Session, profile: OpenProfile, saved: SavedWindow? = nil) {
         (self.id, self.session, self.profile) = (id, session, profile)
-        omnibox = Omnibox(core: profile.core, isPrivate: profile.id == nil)
+        omnibox = Omnibox(core: profile.core, icons: profile.icons, isPrivate: profile.id == nil)
         list = saved.map { TabList.restore(window: $0) } ?? TabList()
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
                           styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
@@ -50,6 +50,11 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
             guard let self else { return }
             if inNewTab { open(URLRequest(url: url), from: selected, select: false) } else { go(to: url) }
         }
+        omnibox.openTabs = { [weak self] in
+            guard let self else { return [] }
+            return session.windows.filter { $0.profile === self.profile }.flatMap(\.tabs).filter { $0 !== self.selected && $0.url != nil }
+        }
+        omnibox.onSwitch = { [weak self] in self?.goToTab($0) }
         omnibox.onLeave = { [weak self] in self?.focusPage() }
         find.page = { [weak self] in self?.selected?.trouble == nil ? self?.selected?.webView : nil }
         find.onClose = { [weak self] in self?.focusPage() }
@@ -116,6 +121,14 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     func select(_ tab: Tab) {
         list.select(id: tab.id)
         follow()
+    }
+    /// One that is open already, maybe in another window. The empty tab it was looked for in is not needed any more.
+    private func goToTab(_ id: UInt64) {
+        guard let window = session.windows.first(where: { $0.all[id] != nil && $0.profile === profile }), let tab = window.all[id] else { return }
+        let empty = selected?.url == nil ? selected : nil
+        window.select(tab)
+        if !Session.isCheck { window.window.makeKeyAndOrderFront(nil) }
+        if let empty, tabs.count > 1 { close(empty) }
     }
     func move(_ tab: Tab, to index: Int) {
         list.moveTo(id: tab.id, to: UInt32(index))
