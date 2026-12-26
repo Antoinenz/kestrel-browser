@@ -29,7 +29,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     private var leaving: [UInt64: Task<Void, Never>] = [:]
     private var saving: Task<Void, Never>?
 
-    init(id: Int64, session: Session, profile: OpenProfile, saved: SavedWindow? = nil) {
+    /// With `guest`, a tab moves here from another window. It is the only one in `saved`.
+    init(id: Int64, session: Session, profile: OpenProfile, saved: SavedWindow? = nil, guest: Guest? = nil) {
         (self.id, self.session, self.profile) = (id, session, profile)
         omnibox = Omnibox(core: profile.core, icons: profile.icons, isPrivate: profile.id == nil)
         list = saved.map { TabList.restore(window: $0) } ?? TabList()
@@ -70,9 +71,10 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         profile.extensions?.controller.didOpenWindow(self)
         let now = Date.now.timeIntervalSince1970
         for tab in saved?.tabs ?? [] {
-            all[tab.id] = Tab(id: tab.id, owner: self, url: URL(string: tab.url), title: tab.title, pinned: tab.pinned, idle: now - Double(tab.lastSeen))
+            all[tab.id] = guest?.tab ?? Tab(id: tab.id, owner: self, url: URL(string: tab.url), title: tab.title, pinned: tab.pinned, idle: now - Double(tab.lastSeen))
         }
-        if all.isEmpty { newTab(nil) } else { follow() }
+        guest?.tab.owner = self
+        if all.isEmpty { newTab(nil) } else { follow(guest) }
     }
 
     private func focusPage() { if let view = selected?.webView { window.makeFirstResponder(view) } }
@@ -80,15 +82,18 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     // MARK: Tabs
 
+    /// A tab on its way to another window, and where it was.
+    typealias Guest = (tab: Tab, from: BrowserWindow, index: Int)
+
     /// Shows what the tab list says, after any change to it.
-    private func follow() {
+    private func follow(_ guest: Guest? = nil) {
         let before = tabs, last = selected
         tabs = list.order().compactMap { place in
             let tab = all[place.id]
             tab?.isPinned = place.pinned
             return tab
         }
-        defer { tellExtensions(before, last) }
+        defer { tellExtensions(before, last, guest) }
         let next = list.selected().flatMap { all[$0] }
         if let next, next !== selected { show(next) } else { strip.reload() }
         saveSoon()
@@ -97,6 +102,13 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     /// Focus first, draw second: when this returns, the next key press goes to the address field.
     @objc func newTab(_ sender: Any?) {
         list.open(id: make().id, from: nil, select: true)
+        follow()
+    }
+    func openTab(after tab: Tab) {
+        guard let index = tabs.firstIndex(of: tab) else { return }
+        let new = make()
+        list.open(id: new.id, from: nil, select: true)
+        list.moveTo(id: new.id, to: UInt32(index + 1))
         follow()
     }
     private func make() -> Tab {
@@ -141,6 +153,27 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         follow()
     }
 
+    /// The page comes along as it is, so what plays goes on playing.
+    @discardableResult func moveToNewWindow(_ tab: Tab) -> BrowserWindow? {
+        guard tabs.count > 1, let index = tabs.firstIndex(of: tab) else { return nil }
+        let guest = (tab, self, index), saved = saved([tab], selected: tab)
+        // The list only remembers closed tabs that have an address.
+        list.update(id: tab.id, url: "", title: "")
+        list.close(id: tab.id)
+        all[tab.id] = nil
+        follow(guest)
+        let new = session.newWindow(for: guest, saved)
+        // In this order, or what brings the page back would be deleted with the tab.
+        new.save()
+        save()
+        return new
+    }
+
+    /// Several at once. None of them is shown on the way, which would wake it.
+    func close(_ others: [Tab], keeping tab: Tab) {
+        if let selected, others.contains(selected) { select(tab) }
+        others.forEach { close($0) }
+    }
     func close(_ tab: Tab) {
         guard tabs.contains(tab) else { return }
         if tabs.count == 1 { return window.performClose(nil) }
@@ -158,8 +191,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         Task {
             await leaving[tab.id]?.value
             await within(.milliseconds(500)) { await tab.note() }
-            // It may have been opened again already.
-            guard !tabs.contains(tab) else { return }
+            // It may have been opened again already, and even be in another window.
+            guard !tabs.contains(tab), tab.owner === self else { return }
             tab.webView?.removeFromSuperview()
             tab.cancelWake()
             tab.sleep()
@@ -244,7 +277,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
                 await tab.note()
                 if tab.isReady, let image = await Picture.take(of: view), let picture = await Picture.prepare(image) { tab.picture = picture }
             }
-            guard tab !== selected else { return }
+            // It may be in another window by now.
+            guard tab !== selected, tab.owner === self else { return }
             view.removeFromSuperview()
             keep(tab)
         }
@@ -272,11 +306,11 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
             if tab === selected, let next = tabs.first(where: { $0 !== tab }) { select(next) }
             guard tab !== selected else { continue }
             await leaving[tab.id]?.value
-            guard tab.webView != nil, tab !== selected else { continue }
+            guard tab.webView != nil, tab !== selected, tabs.contains(tab) else { continue }
             if tab.picture == nil {
                 await within(.seconds(2)) { if let image = await Picture.take(of: tab.webView!) { tab.picture = await Picture.prepare(image) } }
             }
-            guard tab !== selected else { continue }
+            guard tab !== selected, tabs.contains(tab) else { continue }
             tab.sleep()
             keep(tab)
         }
@@ -285,11 +319,13 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     // MARK: Extensions
 
     /// What changed in the tabs since the last time.
-    private func tellExtensions(_ before: [Tab], _ last: Tab?) {
+    private func tellExtensions(_ before: [Tab], _ last: Tab?, _ guest: Guest?) {
         guard let extensions = profile.extensions?.controller else { return }
         let (now, then) = (Set(tabs), Set(before))
-        for tab in before where !now.contains(tab) { extensions.didCloseTab(tab, windowIsClosing: false) }
-        for tab in tabs where !then.contains(tab) { extensions.didOpenTab(tab) }
+        for tab in before where !now.contains(tab) && tab !== guest?.tab { extensions.didCloseTab(tab, windowIsClosing: false) }
+        for tab in tabs where !then.contains(tab) {
+            if let guest { extensions.didMoveTab(tab, from: guest.index, in: guest.from) } else { extensions.didOpenTab(tab) }
+        }
         for (new, old) in zip(tabs.filter(then.contains), before.filter(now.contains)) where new !== old {
             if let from = before.firstIndex(of: new) { extensions.didMoveTab(new, from: from, in: self) }
         }
@@ -345,11 +381,15 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     private func save() {
         saving?.cancel()
         saving = nil
-        guard let profile = profile.id, !tabs.isEmpty else { return }
+        guard profile.id != nil, !tabs.isEmpty else { return }
+        // The text of a source is only in memory.
+        session.storage.saveWindow(window: saved(tabs.filter { $0.url?.scheme != PageSource.scheme }, selected: selected))
+    }
+    private func saved(_ tabs: [Tab], selected: Tab?) -> SavedWindow {
         let (now, unix) = (CACurrentMediaTime(), Date.now.timeIntervalSince1970)
-        session.storage.saveWindow(window: SavedWindow(id: id, profile: profile, selected: selected?.id, tabs: tabs.map {
+        return SavedWindow(id: id, profile: profile.id ?? 0, selected: selected?.id, tabs: tabs.map {
             SavedTab(id: $0.id, url: $0.url?.absoluteString ?? "", title: $0.url == nil ? "" : $0.title, pinned: $0.isPinned, lastSeen: Int64(unix - now + $0.lastSeen))
-        }))
+        })
     }
     /// Writes down what brings this tab's page back.
     private func keep(_ tab: Tab) {
@@ -408,10 +448,25 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     @objc func findNext(_ sender: Any?) { if find.isHidden { find.open() } else { find.forward() } }
     @objc func findPrevious(_ sender: Any?) { if find.isHidden { find.open() } else { find.back() } }
     @objc func reloadPage(_ sender: Any?) { selected?.reload() }
+    @objc func reloadFresh(_ sender: Any?) { selected?.reload(isFresh: true) }
+    /// Only the copies of this site go. What it knows about the user stays.
+    func reloadWithoutCopies(_ tab: Tab) async {
+        if let host = tab.url?.host() { await profile.deleteCopies(of: host) }
+        tab.reload(isFresh: true)
+    }
     @objc func reloadOrStop(_ sender: Any?) { if selected?.isLoading == true { stopPage(sender) } else { reloadPage(sender) } }
     @objc func stopPage(_ sender: Any?) { selected?.webView?.stopLoading() }
-    @objc func pageBack(_ sender: Any?) { selected?.goBack() }
-    @objc func pageForward(_ sender: Any?) { selected?.webView?.goForward() }
+    @objc func pageBack(_ sender: Any?) { if !opens(selected?.pagesBefore.first, sender) { selected?.goBack() } }
+    @objc func pageForward(_ sender: Any?) { if !opens(selected?.pagesAfter.first, sender) { selected?.webView?.goForward() } }
+    /// A click with Command opens a new tab. With the keyboard, Command is part of the shortcut.
+    private func opens(_ page: WKBackForwardListItem?, _ sender: Any?) -> Bool {
+        guard sender is NSButton, NSApp.currentEvent?.modifierFlags.contains(.command) == true, let page else { return false }
+        go(to: page, inNewTab: true)
+        return true
+    }
+    func go(to page: WKBackForwardListItem, inNewTab: Bool) {
+        if inNewTab { open(URLRequest(url: page.url), from: selected, select: false) } else { selected?.go(to: page) }
+    }
     @objc func nextTab(_ sender: Any?) { list.step(by: 1); follow() }
     @objc func previousTab(_ sender: Any?) { list.step(by: -1); follow() }
     @objc func pinTab(_ sender: Any?) { if let selected { pin(selected, !selected.isPinned) } }
@@ -435,6 +490,31 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         if isBookmarked { profile.marks.forgetBookmark(url: url, folder: nil) } else { profile.marks.saveBookmark(url: url, title: selected.title) }
         session.bookmarksChanged()
     }
+    /// Those with a page.
+    private var pages: [(url: String, title: String)] { tabs.compactMap { tab in tab.url.map { ($0.absoluteString, tab.title) } } }
+    @objc func bookmarkAll(_ sender: Any?) {
+        let name = NSTextField(string: String(localized: "Tabs from \(Date.now.formatted(date: .abbreviated, time: .omitted))"))
+        name.frame = NSRect(x: 0, y: 0, width: 230, height: 24)
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Bookmark \(pages.count) tabs")
+        alert.informativeText = String(localized: "They go into a new folder with this name.")
+        alert.accessoryView = name
+        alert.window.initialFirstResponder = name
+        alert.addButton(withTitle: String(localized: "Save"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        Task { if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn { saveBookmarks(in: name.stringValue) } }
+    }
+    private func saveBookmarks(in name: String) {
+        let name = name.split(whereSeparator: \.isNewline).joined(separator: " "), known = Set(Shelf(profile.marks.bookmarks()).folders.map(\.name))
+        guard !name.isEmpty else { return }
+        let folder = known.contains(name) ? (2...).lazy.map { "\(name) \($0)" }.first { !known.contains($0) }! : name
+        // One second apart, because bookmarks are kept in the order of their time.
+        let pages = pages, start = Int64(Date.now.timeIntervalSince1970) - Int64(pages.count)
+        for (i, page) in pages.enumerated() {
+            profile.marks.changeBookmark(page: KeptPage(url: page.url, title: page.title, time: start + Int64(i), folder: folder), title: page.title, folder: folder)
+        }
+        session.bookmarksChanged()
+    }
     func bookmarksChanged() {
         bar.showStar()
         home?.bookmarksChanged()
@@ -450,13 +530,15 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         root?.side = Settings.hasTabsAtSide ? Settings.sideWidth : nil
     }
 
+    /// The checks have their own.
+    static var clipboard = NSPasteboard.general
     @objc func copyLink(_ sender: Any?) { copy(selected?.url) }
     func copy(_ url: URL?) {
         guard let url else { return }
-        NSPasteboard.general.clearContents()
+        Self.clipboard.clearContents()
         // As an address for apps that know links, and as text for all others.
-        NSPasteboard.general.writeObjects([url as NSURL])
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        Self.clipboard.writeObjects([url as NSURL])
+        Self.clipboard.setString(url.absoluteString, forType: .string)
     }
     /// The page with its pictures, in one file. A PDF or a picture is downloaded again as it is.
     @objc func savePage(_ sender: Any?) {
@@ -504,12 +586,13 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         case #selector(findInPage), #selector(findNext), #selector(findPrevious): return view != nil && selected?.trouble == nil
         case #selector(showInspector), #selector(savePage): return view != nil && selected?.trouble == nil
         case #selector(viewSource): return PageSource.isThere && view != nil && selected?.trouble == nil && selected?.isDocument == false && selected?.source?.url != selected?.url
+        case #selector(bookmarkAll): return pages.count > 1
         case #selector(copyLink), #selector(duplicateTab): return selected?.url != nil
         case #selector(deleteData): return profile.id != nil
         case #selector(bookmarkPage):
             item.title = isBookmarked ? String(localized: "Remove Bookmark") : Command.bookmark.title
             return selected?.url != nil
-        case #selector(reloadPage), #selector(printPage), #selector(zoomIn), #selector(zoomOut), #selector(zoomReset): return selected?.url != nil
+        case #selector(reloadPage), #selector(reloadFresh), #selector(printPage), #selector(zoomIn), #selector(zoomOut), #selector(zoomReset): return selected?.url != nil
         case #selector(stopPage): return view?.isLoading ?? false
         case #selector(pageBack): return selected?.canGoBack ?? false
         case #selector(pageForward): return view?.canGoForward ?? false

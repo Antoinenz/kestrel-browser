@@ -53,7 +53,7 @@ enum MainMenu {
         plus.isHidden = true
         plus.allowsKeyEquivalentWhenHidden = true
         let page = menu(String(localized: "Page"), [
-            Command.back.item, Command.forward.item, Command.reload.item,
+            Command.back.item, Command.forward.item, Command.reload.item, Command.reloadFresh.item,
             item(String(localized: "Stop"), #selector(BrowserWindow.stopPage), "."),
             .separator(),
             item(String(localized: "Zoom In"), #selector(BrowserWindow.zoomIn), "+"),
@@ -82,7 +82,7 @@ enum MainMenu {
             .separator(),
             Command.sleepTab.item, Command.sleepOthers.item,
             .separator(),
-            item(String(localized: "Show Tabs at the Side"), #selector(AppDelegate.toggleSideTabs)),
+            Command.sideTabs.item,
             .separator(),
         ] + numbers)
         let window = menu(String(localized: "Window"), [

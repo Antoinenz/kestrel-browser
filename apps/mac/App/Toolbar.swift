@@ -6,9 +6,9 @@ final class Toolbar: NSView {
     private unowned let browser: BrowserWindow
     private var omnibox: Omnibox { browser.omnibox }
     private let box = NSView()
-    private let back = IconButton("arrow.backward", String(localized: "Back"))
-    private let forward = IconButton("arrow.forward", String(localized: "Forward"))
-    private let reload = IconButton("arrow.clockwise", String(localized: "Reload"))
+    private let back = HoldButton("arrow.backward", String(localized: "Back"))
+    private let forward = HoldButton("arrow.forward", String(localized: "Forward"))
+    private let reload = HoldButton("arrow.clockwise", String(localized: "Reload"))
     private let site = IconButton("switch.2", String(localized: "About This Site"), size: 11)
     private let star = IconButton("star", String(localized: "Bookmark This Page"), size: 12)
     /// By extension. Kept while it runs, because its popup hangs on it.
@@ -29,6 +29,9 @@ final class Toolbar: NSView {
                                  (reload, #selector(BrowserWindow.reloadOrStop)), (star, #selector(BrowserWindow.bookmarkPage))] {
             (button.target, button.action) = (browser, action)
         }
+        back.makeMenu = { [weak browser] in browser?.travelMenu(isBack: true) ?? NSMenu() }
+        forward.makeMenu = { [weak browser] in browser?.travelMenu(isBack: false) ?? NSMenu() }
+        reload.makeMenu = { [weak browser] in browser?.reloadMenu() ?? NSMenu() }
         site.opensMenu(self, #selector(openSite))
         extensions.opensMenu(self, #selector(openExtensions))
         downloads.opensMenu(self, #selector(openDownloads))
@@ -213,6 +216,8 @@ private final class UpdateButton: NSButton {
 /// A borderless symbol that gets a rounded background under the pointer.
 class IconButton: NSButton {
     private var hovered = false { didSet { needsDisplay = true } }
+    /// Its menu is open.
+    var isOpen = false { didSet { needsDisplay = true } }
     private let size: CGFloat
     init(_ symbol: String, _ name: String, size: CGFloat = 13) {
         self.size = size
@@ -241,8 +246,9 @@ class IconButton: NSButton {
         let end = isMirrored ? 0 : bounds.width - menu.size.width
         let start = isMirrored ? bounds.width - menu.size.width : 0
         let isLate = (superview.map { $0.convert(frame, to: nil).midX } ?? 0) > (window?.frame.width ?? 0) / 2
+        isOpen = true
         menu.popUp(positioning: nil, at: NSPoint(x: isLate != isMirrored ? end : start, y: isFlipped ? bounds.maxY + 4 : -4), in: self)
-        hovered = false
+        (isOpen, hovered) = (false, false)
     }
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -263,8 +269,9 @@ class IconButton: NSButton {
     override func mouseEntered(with event: NSEvent) { hovered = true }
     override func mouseExited(with event: NSEvent) { hovered = false }
     override func draw(_ dirtyRect: NSRect) {
-        if hovered, isEnabled {
-            NSColor.labelColor.withAlphaComponent(0.09).setFill()
+        let isPressed = isOpen || isHighlighted
+        if hovered || isPressed, isEnabled {
+            NSColor.labelColor.withAlphaComponent(isPressed ? 0.18 : 0.09).setFill()
             NSBezierPath(roundedRect: bounds, xRadius: layer?.cornerRadius ?? 0, yRadius: layer?.cornerRadius ?? 0).fill()
         }
         super.draw(dirtyRect)

@@ -58,8 +58,10 @@ extension OpenProfile {
         if !types.isEmpty { await store.removeData(ofTypes: types, modifiedSince: since) }
     }
     /// WebKit files data under the site's main name, so that of its other parts goes too.
-    func delete(of host: String) async {
-        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+    func delete(of host: String) async { await remove(WKWebsiteDataStore.allWebsiteDataTypes(), of: host) }
+    /// Also the copies that the site's own scripts keep. It still knows who is signed in.
+    func deleteCopies(of host: String) async { await remove(Self.fileTypes.union([WKWebsiteDataTypeFetchCache]), of: host) }
+    private func remove(_ types: Set<String>, of host: String) async {
         let records = await store.dataRecords(ofTypes: types).filter { host == $0.displayName || host.hasSuffix("." + $0.displayName) }
         await store.removeData(ofTypes: types, for: records)
     }

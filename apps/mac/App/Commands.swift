@@ -33,6 +33,7 @@ extension Command {
     static var reopenTab: Self { .init(title: String(localized: "Reopen Closed Tab"), symbol: "arrow.uturn.backward", action: #selector(BrowserWindow.reopenTab), key: "t", flags: [.command, .shift]) }
     static var duplicateTab: Self { .init(title: String(localized: "Duplicate Tab"), symbol: "plus.square.on.square", action: #selector(BrowserWindow.duplicateTab)) }
     static var pinTab: Self { .init(title: String(localized: "Pin Tab"), symbol: "pin", action: #selector(BrowserWindow.pinTab)) }
+    static var sideTabs: Self { .init(title: String(localized: "Show Tabs at the Side"), symbol: "sidebar.leading", action: #selector(AppDelegate.toggleSideTabs)) }
     static var sleepTab: Self { .init(title: String(localized: "Sleep Tab"), symbol: "moon", action: #selector(BrowserWindow.sleepTab), key: "s", flags: [.command, .option]) }
     static var sleepOthers: Self { .init(title: String(localized: "Sleep Other Tabs"), symbol: "moon.stars", action: #selector(BrowserWindow.sleepOthers), key: "s", flags: [.command, .option, .shift]) }
 
@@ -40,16 +41,18 @@ extension Command {
     static var back: Self { .init(title: String(localized: "Back"), symbol: "arrow.backward", action: #selector(BrowserWindow.pageBack), key: "[") }
     static var forward: Self { .init(title: String(localized: "Forward"), symbol: "arrow.forward", action: #selector(BrowserWindow.pageForward), key: "]") }
     static var reload: Self { .init(title: String(localized: "Reload"), symbol: "arrow.clockwise", action: #selector(BrowserWindow.reloadPage), key: "r") }
+    static var reloadFresh: Self { .init(title: String(localized: "Reload Without Cache"), symbol: "arrow.clockwise.circle", action: #selector(BrowserWindow.reloadFresh), key: "r", flags: [.command, .shift]) }
     static var find: Self { .init(title: String(localized: "Find in Page…"), symbol: "magnifyingglass", action: #selector(BrowserWindow.findInPage), key: "f") }
     static var print: Self { .init(title: String(localized: "Print…"), symbol: "printer", action: #selector(BrowserWindow.printPage), key: "p") }
     static var save: Self { .init(title: String(localized: "Save Page As…"), symbol: "square.and.arrow.down", action: #selector(BrowserWindow.savePage), key: "s") }
     static var copyLink: Self { .init(title: String(localized: "Copy Link"), symbol: "link", action: #selector(BrowserWindow.copyLink), key: "c", flags: [.command, .shift]) }
     static var bookmark: Self { .init(title: String(localized: "Bookmark This Page"), symbol: "star", action: #selector(BrowserWindow.bookmarkPage), key: "d") }
+    static var bookmarkAll: Self { .init(title: String(localized: "Bookmark All Tabs…"), symbol: "star.square.on.square", action: #selector(BrowserWindow.bookmarkAll)) }
     static var source: Self { .init(title: String(localized: "View Page Source"), symbol: "chevron.left.forwardslash.chevron.right", action: #selector(BrowserWindow.viewSource), key: "u", flags: [.command, .option]) }
     static var inspector: Self { .init(title: String(localized: "Web Inspector"), symbol: "hammer", action: #selector(BrowserWindow.showInspector), key: "i", flags: [.command, .option]) }
 
     // The browser
-    static var history: Self { .init(title: String(localized: "Show All History"), symbol: "clock", action: #selector(AppDelegate.showHistory), key: "y") }
+    static var history: Self { .init(title: String(localized: "Show Full History"), symbol: "clock", action: #selector(AppDelegate.showHistory), key: "y") }
     static var bookmarks: Self { .init(title: String(localized: "Show All Bookmarks"), symbol: "star.square.on.square", action: #selector(AppDelegate.showBookmarks), key: "b", flags: [.command, .option]) }
     static var importData: Self { .init(title: String(localized: "Import from Another Browser…"), symbol: "square.and.arrow.down.on.square", action: #selector(AppDelegate.showImport)) }
     static var downloads: Self { .init(title: String(localized: "Open Downloads Folder"), symbol: "folder", action: #selector(AppDelegate.openDownloads), key: "l", flags: [.command, .option]) }

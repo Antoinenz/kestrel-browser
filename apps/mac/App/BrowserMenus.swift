@@ -29,9 +29,15 @@ extension BrowserWindow {
     func pageMenu() -> [NSMenuItem] {
         // Like Helium, only what can be done.
         let moves = (selected?.canGoBack == true ? [Command.back] : []) + (selected?.webView?.canGoForward == true ? [.forward] : []) + [.reload]
-        return moves.map { $0.item(for: self) } + [.separator()]
-            + [Command.bookmark, .save, .print].map { $0.item(for: self) } + [.separator()]
-            + windowItems + [.separator()] + libraryItems + [.separator(), Command.settings.item(for: self), .separator()]
+        return moves.map { $0.item(for: self) } + [.separator()] + [Command.bookmark, .save, .print].map { $0.item(for: self) } + [.separator()]
+    }
+    /// All the rest, for the end of such a menu. Only made when the pointer gets there.
+    var restItem: NSMenuItem {
+        .late(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "", "ellipsis.circle") { [weak self] in
+            guard let menu = self?.menu() else { return [] }
+            defer { menu.removeAllItems() }
+            return menu.items
+        }
     }
 
     private var windowItems: [NSMenuItem] { [Command.newTab, .newWindow, .newPrivateWindow].map { $0.item(for: self) } }
@@ -66,18 +72,35 @@ extension BrowserWindow {
     private func items(for pages: [(url: String, title: String)]) -> [NSMenuItem] {
         pages.compactMap { page in
             guard let url = URL(string: page.url) else { return nil }
-            let name = page.title.isEmpty ? page.url : page.title
-            let item = NSMenuItem.action(name.count > 50 ? name.prefix(49) + "…" : name) { [weak self] in
-                let inNewTab = NSEvent.modifierFlags.contains(.command)
+            return item(url, page.title) { [weak self] inNewTab in
                 if inNewTab { self?.open(URLRequest(url: url), from: self?.selected, select: false) } else { self?.go(to: url) }
             }
-            item.image = profile.icons.icon(for: url) ?? .menu("globe")
-            item.toolTip = page.url
-            return item
         }
+    }
+    /// One page. `open` is told whether Command is held down, for a new tab.
+    private func item(_ url: URL, _ title: String, _ open: @escaping (Bool) -> Void) -> NSMenuItem {
+        let name = title.isEmpty ? url.absoluteString : title
+        let item = NSMenuItem.action(name.count > 50 ? name.prefix(49) + "…" : name) { open(NSEvent.modifierFlags.contains(.command)) }
+        item.image = profile.icons.icon(for: url) ?? .menu("globe")
+        item.toolTip = url.absoluteString
+        return item
     }
 
     // MARK: The buttons in the toolbar
+
+    /// The pages before or after this one, the nearest first.
+    func travelMenu(isBack: Bool) -> NSMenu {
+        let pages = (isBack ? selected?.pagesBefore : selected?.pagesAfter) ?? []
+        return NSMenu(pages.prefix(15).map { page in item(page.url, page.title ?? "") { [weak self] in self?.go(to: page, inNewTab: $0) } }
+            + [.separator(), Command.history.item(for: self)])
+    }
+    func reloadMenu() -> NSMenu {
+        let empty = NSMenuItem.action(String(localized: "Empty Cache and Reload")) { [weak self] in
+            if let self, let selected { Task { await self.reloadWithoutCopies(selected) } }
+        }
+        empty.image = .menu("trash")
+        return NSMenu([Command.reload.item(for: self), Command.reloadFresh.item(for: self), empty])
+    }
 
     /// What is known about the site in front, at the start of the address field.
     func siteMenu() -> NSMenu {
@@ -127,6 +150,12 @@ extension BrowserWindow {
         return NSMenu(items + toolbar + (items.isEmpty ? [] : [.separator()]) + [Command.extensions.item(for: self)])
     }
 
+    /// For a right click on an empty place among the tabs.
+    func stripMenu() -> NSMenu {
+        NSMenu([Command.newTab.item(for: self), Command.reopenTab.item(for: self), Command.bookmarkAll.item(for: self), .separator(),
+                Command.sideTabs.item(for: self), Command.settings.item(for: self)])
+    }
+
     /// The menu of a tab, which need not be the one in front.
     func menu(for tab: Tab) -> NSMenu {
         func item(_ title: String, _ symbol: String, isEnabled: Bool = true, _ run: @escaping () -> Void) -> NSMenuItem {
@@ -134,24 +163,50 @@ extension BrowserWindow {
             (item.image, item.isEnabled) = (.menu(symbol), isEnabled)
             return item
         }
-        let hasPage = tab.url != nil, place = tabs.firstIndex(of: tab) ?? 0
-        let after = tabs[min(place + 1, tabs.count)...].filter { !$0.isPinned }, others = tabs.filter { $0 !== tab && !$0.isPinned }
-        let menu = NSMenu([
-            Command.newTab.item(for: self), .separator(),
-            item(String(localized: "Reload"), "arrow.clockwise", isEnabled: hasPage) { tab.reload() },
-            item(String(localized: "Duplicate"), "plus.square.on.square", isEnabled: hasPage) { [weak self] in self?.duplicate(tab) },
+        let hasPage = tab.url != nil, host = tab.url?.host(), place = tabs.firstIndex(of: tab) ?? 0
+        // Pinned tabs only close one by one.
+        let before = tabs[..<place].filter { !$0.isPinned }, after = tabs[min(place + 1, tabs.count)...].filter { !$0.isPinned }
+        let hasMutedSite = tab.hasMutedSite, canMute = Tab.canMute && hasPage
+        var items = [
+            item(words.new, "plus.square") { [weak self] in self?.openTab(after: tab) },
+            item(String(localized: "Move Tab to New Window"), "macwindow", isEnabled: tabs.count > 1) { [weak self] in self?.moveToNewWindow(tab) },
+            .separator(),
             item(String(localized: "Copy Link"), "link", isEnabled: hasPage) { [weak self] in self?.copy(tab.url) },
+            .separator(),
             item(tab.isPinned ? String(localized: "Unpin Tab") : String(localized: "Pin Tab"), tab.isPinned ? "pin.slash" : "pin") { [weak self] in self?.pin(tab, !tab.isPinned) },
             .separator(),
+            // A page that sleeps is loaded when it wakes.
+            item(String(localized: "Reload"), "arrow.clockwise", isEnabled: hasPage) { [weak self] in if tab.isAsleep, tab.trouble == nil { self?.prepare(tab) } else { tab.reload() } },
+            item(String(localized: "Duplicate"), "plus.square.on.square", isEnabled: hasPage) { [weak self] in self?.duplicate(tab) },
+            item(tab.isMuted ? String(localized: "Unmute Tab") : String(localized: "Mute Tab"), tab.isMuted ? "speaker.wave.2" : "speaker.slash", isEnabled: canMute && !hasMutedSite) { [weak self] in
+                self?.mute(tab, !tab.isMuted)
+            },
+            item(hasMutedSite ? String(localized: "Unmute Site") : String(localized: "Mute Site"), hasMutedSite ? "speaker.wave.2" : "speaker.slash", isEnabled: canMute && host != nil) { [weak self] in
+                if let host { self?.muteSite(host, !hasMutedSite) }
+            },
+            .separator(),
             item(String(localized: "Sleep Tab"), "moon", isEnabled: tab.webView != nil && tabs.count > 1) { [weak self] in Task { await self?.sleep([tab]) } },
-            item(String(localized: "Sleep Other Tabs"), "moon.stars", isEnabled: tabs.count > 1) { [weak self] in Task { await self?.sleep(self?.tabs.filter { $0 !== tab } ?? []) } },
+            item(String(localized: "Sleep Other Tabs"), "moon.stars", isEnabled: tabs.contains { $0 !== tab && $0.webView != nil }) { [weak self] in Task { await self?.sleep(self?.tabs.filter { $0 !== tab } ?? []) } },
             .separator(),
             item(String(localized: "Close Tab"), "xmark") { [weak self] in self?.close(tab) },
-            item(String(localized: "Close Other Tabs"), "xmark.square", isEnabled: !others.isEmpty) { [weak self] in others.forEach { self?.close($0) } },
-            item(String(localized: "Close Tabs After This One"), "arrow.right.to.line", isEnabled: !after.isEmpty) { [weak self] in after.forEach { self?.close($0) } },
-        ])
+            item(String(localized: "Close Other Tabs"), "xmark.square", isEnabled: !before.isEmpty || !after.isEmpty) { [weak self] in self?.close(before + after, keeping: tab) },
+            item(words.before, words.arrows.0, isEnabled: !before.isEmpty) { [weak self] in self?.close(before, keeping: tab) },
+            item(words.after, words.arrows.1, isEnabled: !after.isEmpty) { [weak self] in self?.close(after, keeping: tab) },
+        ]
+        if let extensions = profile.extensions {
+            let own = extensions.known.compactMap { extensions.running[$0.id] }.flatMap { $0.menuItems(for: tab) }
+            if !own.isEmpty { items += [.separator()] + own }
+        }
+        let menu = NSMenu(items)
         menu.autoenablesItems = false
         return menu
+    }
+    /// Where the tabs before and after one are: above and below it at the side, and the other way round from right to left.
+    private var words: (new: String, before: String, after: String, arrows: (String, String)) {
+        let left = String(localized: "Close Tabs to the Left"), right = String(localized: "Close Tabs to the Right")
+        if strip.isAtSide { return (String(localized: "New Tab Below"), String(localized: "Close Tabs Above"), String(localized: "Close Tabs Below"), ("arrow.up.to.line", "arrow.down.to.line")) }
+        if strip.isMirrored { return (String(localized: "New Tab to the Left"), right, left, ("arrow.right.to.line", "arrow.left.to.line")) }
+        return (String(localized: "New Tab to the Right"), left, right, ("arrow.left.to.line", "arrow.right.to.line"))
     }
 }
 

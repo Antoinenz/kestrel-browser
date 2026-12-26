@@ -32,14 +32,13 @@ final class PageView: WKWebView {
             for (i, item) in items.enumerated() { menu.insertItem(item, at: at + i) }
         }
 
-        // The page itself. Words, links and pictures have enough items of their own, so there the browser's are in a submenu.
+        // The page itself. Words, links and pictures have enough items of their own.
         if let reload = find("Reload") {
             for name in ["GoBack", "GoForward", "Stop"] { find(name).map(menu.removeItem) }
             put(browser.pageMenu(), for: reload)
-        } else {
-            let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? ""
-            for item in [.separator(), NSMenuItem.holder(name, browser.menu())] { menu.addItem(item) }
+            menu.insertItem(Command.source.item(for: browser), at: find("InspectElement").map(menu.index) ?? menu.items.count)
         }
+        for item in [.separator(), browser.restItem] { menu.addItem(item) }
         if let open = find("OpenLinkInNewWindow"), let link = tab.pointed.link {
             find("OpenLink").map(menu.removeItem)
             put([.action(String(localized: "Open Link in New Tab")) { browser.open(URLRequest(url: link), from: tab, select: false) },

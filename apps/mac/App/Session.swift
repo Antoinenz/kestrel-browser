@@ -104,6 +104,12 @@ final class Session {
         return add(BrowserWindow(id: nextWindow, session: self, profile: profile))
     }
 
+    /// For a tab that leaves another one.
+    func newWindow(for guest: BrowserWindow.Guest, _ saved: SavedWindow) -> BrowserWindow {
+        defer { nextWindow += 1 }
+        return add(BrowserWindow(id: nextWindow, session: self, profile: guest.from.profile, saved: saved, guest: guest))
+    }
+
     @discardableResult private func add(_ new: BrowserWindow) -> BrowserWindow {
         // Where the last one was, or a step below another one that is open.
         if !new.window.setFrameUsingName("Browser") { new.window.center() }

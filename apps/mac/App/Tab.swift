@@ -4,7 +4,7 @@ import WebKit
 /// A tab is new (no page yet), awake, asleep, or waking. While it wakes, its last picture covers the page.
 final class Tab: NSObject {
     let id: UInt64
-    private(set) weak var owner: BrowserWindow?
+    weak var owner: BrowserWindow?
     private(set) var webView: WKWebView?
     private(set) var saved: SavedPage?
     private var savedTitle = ""
@@ -130,11 +130,12 @@ final class Tab: NSObject {
         if url.isFileURL { webView!.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) } else { webView!.load(request) }
     }
 
-    func reload() {
+    /// `isFresh` asks the site for everything again, whatever is still here.
+    func reload(isFresh: Bool = false) {
         switch trouble {
         case .crashed: (trouble, crashes) = (nil, []); wake()
         case .failed(let url, _, _): if saved == nil { load(URLRequest(url: url)) } else { trouble = nil; wake() }
-        case nil: if webView?.url != nil { webView?.reload() }
+        case nil: if webView?.url != nil { _ = isFresh ? webView?.reloadFromOrigin() : webView?.reload() }
         }
         owner?.tabTurned(self)
     }
@@ -158,6 +159,15 @@ final class Tab: NSObject {
         guard hidesPage else { webView?.goBack(); return }
         trouble = nil
         owner?.tabTurned(self)
+    }
+    /// Where back and forward lead, the nearest first.
+    var pagesBefore: [WKBackForwardListItem] {
+        guard let list = webView?.backForwardList else { return [] }
+        return (hidesPage ? [list.currentItem].compactMap(\.self) : []) + list.backList.reversed()
+    }
+    var pagesAfter: [WKBackForwardListItem] { webView?.backForwardList.forwardList ?? [] }
+    func go(to page: WKBackForwardListItem) {
+        if hidesPage, page == webView?.backForwardList.currentItem { goBack() } else { webView?.go(to: page) }
     }
     private var hidesPage: Bool { if case .failed = trouble { saved == nil && webView?.url != nil } else { false } }
 

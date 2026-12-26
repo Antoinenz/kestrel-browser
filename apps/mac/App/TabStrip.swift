@@ -51,6 +51,8 @@ final class TabStrip: NSView {
     override func mouseDown(with event: NSEvent) {
         if event.clickCount == 2 { window?.performZoom(nil) } else { window?.performDrag(with: event) }
     }
+    /// Tabs have their own. The button for a new tab does not, so it leads here, too.
+    override func menu(for event: NSEvent) -> NSMenu? { browser.stripMenu() }
 
     func reload() {
         let tabs = browser.tabs
