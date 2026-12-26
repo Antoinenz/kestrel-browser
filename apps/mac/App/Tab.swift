@@ -20,9 +20,11 @@ final class Tab: NSObject {
     private(set) var lastSeen = CACurrentMediaTime()
 
     /// Why there is a message instead of the page.
-    enum Trouble { case crashed, failed(URL, String) }
+    enum Trouble { case crashed, failed(URL, String, SecTrust? = nil) }
     private(set) var trouble: Trouble?
     private var crashes: [Double] = []
+    /// Who answered for each host and port, as long as the page loads.
+    var servers: [String: SecTrust] = [:]
 
     /// Asked when the user leaves the tab, so that putting it to sleep later does not have to wake its process.
     private var place: Place?
@@ -64,7 +66,7 @@ final class Tab: NSObject {
     /// Worth a sign in the strip. Not while a picture stands in for the page, or when the page wakes before anyone asked for it.
     var showsLoading: Bool { isLoading && (saved == nil || picture == nil && self === owner?.selected) }
     var url: URL? {
-        if case .failed(let url, _) = trouble { return url }
+        if case .failed(let url, _, _) = trouble { return url }
         return saved?.url ?? webView?.url
     }
     var title: String {
@@ -115,10 +117,23 @@ final class Tab: NSObject {
     func reload() {
         switch trouble {
         case .crashed: (trouble, crashes) = (nil, []); wake()
-        case .failed(let url, _): if saved == nil { load(URLRequest(url: url)) } else { trouble = nil; wake() }
+        case .failed(let url, _, _): if saved == nil { load(URLRequest(url: url)) } else { trouble = nil; wake() }
         case nil: if webView?.url != nil { webView?.reload() }
         }
         owner?.tabTurned(self)
+    }
+
+    /// Opens the page although nobody vouches for its server.
+    func trustServer() {
+        guard case .failed(let url, _, let trust?) = trouble else { return }
+        owner?.profile.certificates.accept(trust, at: Certificates.place(url))
+        reload()
+    }
+
+    func distrustServer() {
+        guard let url = webView?.url, let trust = webView?.serverTrust else { return }
+        owner?.profile.certificates.refuse(trust, at: Certificates.place(url))
+        fail(.failed(url, "", trust))
     }
 
     /// A page that could not be opened lies over the one before it, which is still there.
@@ -311,6 +326,7 @@ final class Tab: NSObject {
     func committed(_ view: WKWebView) {
         (hasTyped, typedInFrame, isDocument) = (false, false, nextIsDocument)
         (dialogs, isMuzzled) = (0, false)
+        servers = [:]
         if trouble != nil {
             trouble = nil
             owner?.tabTurned(self)
@@ -329,7 +345,12 @@ final class Tab: NSObject {
         // Stopped by the user, replaced by another page, or turned into a download.
         let isHarmless = error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled || error.domain == "WebKitErrorDomain" && [102, 204].contains(error.code)
         guard !isHarmless, let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? url else { return finish() }
-        trouble = .failed(url, error.localizedDescription)
+        // Expired, for another name, or from nobody macOS knows.
+        let isStrange = error.domain == NSURLErrorDomain && (NSURLErrorServerCertificateNotYetValid...NSURLErrorServerCertificateHasBadDate).contains(error.code)
+        fail(.failed(url, error.localizedDescription, isStrange ? servers[Certificates.place(url)] : nil))
+    }
+    func fail(_ why: Trouble) {
+        trouble = why
         // Still asleep then, with everything it needs for another try.
         if saved != nil { drop() }
         owner?.tabTurned(self)

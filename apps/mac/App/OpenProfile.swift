@@ -12,6 +12,7 @@ final class OpenProfile {
     let icons: Icons
     /// Nothing for private windows.
     let extensions: Extensions?
+    let certificates: Certificates
     private let pageKey: PageKey
     /// A web view with a blank page loaded, so its process is already running.
     private var spare: WKWebView?
@@ -24,6 +25,7 @@ final class OpenProfile {
         store = UUID(uuidString: info.data).map { WKWebsiteDataStore(forIdentifier: $0) } ?? .nonPersistent()
         icons = Icons(folder: folder.appending(path: "Icons/\(info.data)"))
         pageKey = PageKey(file: folder.appending(path: "Keys/\(info.data)"))
+        certificates = Certificates(file: folder.appending(path: "Certificates/\(info.data).json"))
         extensions = Extensions(id: UUID(uuidString: info.data), store: store, file: folder.appending(path: "Extensions/\(info.data).json"))
         refillSpare(after: .milliseconds(500))
     }
@@ -36,6 +38,7 @@ final class OpenProfile {
         store = .nonPersistent()
         icons = Icons(folder: nil)
         pageKey = PageKey(file: nil)
+        certificates = Certificates(file: nil)
         extensions = nil
         refillSpare(after: .milliseconds(300))
     }

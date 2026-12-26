@@ -137,7 +137,7 @@ extension Session {
     /// after the next start.
     private func clean(_ info: Profile) async {
         let files = FileManager.default
-        for path in ["Icons/\(info.data)", "Keys/\(info.data)", "Extensions/\(info.data).json"] { try? files.removeItem(at: folder.appending(path: path)) }
+        for path in ["Icons/\(info.data)", "Keys/\(info.data)", "Extensions/\(info.data).json", "Certificates/\(info.data).json"] { try? files.removeItem(at: folder.appending(path: path)) }
         guard let uuid = UUID(uuidString: info.data) else { return storage.forgetProfile(id: info.id) }
         for _ in 0..<20 {
             do {

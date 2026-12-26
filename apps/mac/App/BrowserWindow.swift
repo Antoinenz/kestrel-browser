@@ -25,7 +25,7 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
     /// One for all empty tabs.
     private lazy var newTabPage: NSView = profile.id == nil ? PrivatePage() : HomePage(browser: self)
     var home: HomePage? { newTabPage as? HomePage }
-    private lazy var message = MessagePage { [weak self] in self?.selected?.reload() }
+    private lazy var message = MessagePage(retry: { [weak self] in self?.selected?.reload() }, goOn: #selector(visitAnyway), showCertificate: #selector(showCertificate))
     private var leaving: [UInt64: Task<Void, Never>] = [:]
     private var saving: Task<Void, Never>?
 
@@ -204,7 +204,8 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
         guard let selected else { return }
         let view = selected.webView
         if let trouble = selected.trouble {
-            message.show(trouble)
+            let isChanged = if case .failed(let url, _, let trust?) = trouble { profile.certificates.isNew(trust, at: Certificates.place(url)) } else { false }
+            message.show(trouble, isChanged: isChanged)
             area.show(message, cover: nil)
         } else {
             area.show(view ?? newTabPage, cover: view == nil ? nil : selected.picture)
@@ -482,8 +483,11 @@ final class BrowserWindow: NSObject, NSWindowDelegate, NSMenuItemValidation {
               inspector.responds(to: Selector(("show"))) else { return }
         inspector.perform(Selector(("show")))
     }
-    func showCertificate() {
-        guard let trust = selected?.webView?.serverTrust else { return }
+    @objc func visitAnyway(_ sender: Any?) { selected?.trustServer() }
+    @objc func showCertificate(_ sender: Any?) {
+        var trust = selected?.webView?.serverTrust
+        if case .failed(_, _, let refused?) = selected?.trouble { trust = refused }
+        guard let trust else { return }
         SFCertificateTrustPanel.shared().beginSheet(for: window, modalDelegate: nil, didEnd: nil, contextInfo: nil, trust: trust, message: selected?.url?.host() ?? "")
     }
 

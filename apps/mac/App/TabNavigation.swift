@@ -12,6 +12,10 @@ extension Tab: WKNavigationDelegate {
         guard let url = action.request.url else { return .allow }
         if action.shouldPerformDownload { return .download }
         let isClick = action.navigationType == .linkActivated
+        if url.scheme == "https", action.targetFrame?.isMainFrame == true, let trust = owner?.profile.certificates.refused[Certificates.place(url)] {
+            fail(.failed(url, "", trust))
+            return .cancel
+        }
         // At the start, extensions may still be on their way.
         if action.targetFrame?.isMainFrame != false { await owner?.profile.extensions?.ready() }
         guard WKWebView.handlesURLScheme(url.scheme ?? "") || url.scheme == "webkit-extension" else {
@@ -56,10 +60,15 @@ extension Tab: WKNavigationDelegate {
         Task { if await alert.beginSheetModal(for: window) == .alertFirstButtonReturn { NSWorkspace.shared.open(url) } }
     }
 
-    // MARK: Passwords
+    // MARK: Servers and passwords
 
     func webView(_ webView: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
+        if let trust = space.serverTrust {
+            let place = Certificates.place(space)
+            servers[place] = trust
+            return owner?.profile.certificates.accepts(trust, at: place) == true ? (.useCredential, URLCredential(trust: trust)) : (.performDefaultHandling, nil)
+        }
         guard [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod)
         else { return (.performDefaultHandling, nil) }
         guard let window = owner?.window, self === owner?.selected, window.attachedSheet == nil else { return (.cancelAuthenticationChallenge, nil) }

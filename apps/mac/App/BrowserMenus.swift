@@ -84,12 +84,18 @@ extension BrowserWindow {
         let menu = NSMenu()
         guard let tab = selected, let url = tab.url else { return menu }
         menu.addItem(.sectionHeader(title: url.host() ?? url.absoluteString))
-        let isSafe = url.scheme == "https" && tab.webView?.hasOnlySecureContent != false
-        let lock = NSMenuItem.action(isSafe ? String(localized: "Connection Is Encrypted") : String(localized: "Connection Is Not Encrypted")) { [weak self] in self?.showCertificate() }
+        let trust = tab.webView?.serverTrust, isStrange = url.scheme == "https" && trust.map(Certificates.isStrange) ?? false
+        let isSafe = url.scheme == "https" && tab.webView?.hasOnlySecureContent != false && !isStrange
+        let lock = NSMenuItem.action(isStrange ? String(localized: "Certificate Is Not Trusted") : isSafe ? String(localized: "Connection Is Encrypted") : String(localized: "Connection Is Not Encrypted")) { [weak self] in self?.showCertificate(nil) }
         lock.image = .menu(isSafe ? "lock" : "lock.open")
-        lock.isEnabled = tab.webView?.serverTrust != nil
+        lock.isEnabled = trust != nil
         menu.autoenablesItems = false
         menu.addItem(lock)
+        if isStrange {
+            let ask = NSMenuItem.action(String(localized: "Stop Trusting It")) { tab.distrustServer() }
+            ask.image = .menu("hand.raised")
+            menu.addItem(ask)
+        }
         menu.addItem(.separator())
         menu.addItem(Command.copyLink.item(for: self))
         if let host = url.host(), url.scheme?.hasPrefix("http") == true {
