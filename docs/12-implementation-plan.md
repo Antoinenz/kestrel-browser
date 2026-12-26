@@ -246,7 +246,7 @@ Exit: usable as the author's daily browser for a week without a blank wake.
 - [x] Extensions: popups, buttons, permission prompts (written from scratch, not ported)
 - [x] Proton Pass (native messages) and uBOL working
 - [x] Bookmarks, history, settings
-- [ ] Import from other browsers
+- [x] Import from other browsers (`import.rs`)
 - [ ] Polish pass: alignment, dark mode, VoiceOver, 1x/2x screenshot tests
 - [x] Release pipeline and automatic updates ([14](14-releases.md)); notarisation only if a paid membership is added
 

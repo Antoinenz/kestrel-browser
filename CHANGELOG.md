@@ -3,6 +3,7 @@
 ## 0.3.0
 
 - Profiles, each with its own windows, logins, history, bookmarks and extensions. Click the profile button, or go to Settings > Profiles
+- Import bookmarks and history from Chrome, Helium, Arc, Brave, Edge, Firefox, Safari and others, with File > Import from Another Browser
 - Closed tabs always give their memory back
 - Fixes a rare crash when closing a window
 
